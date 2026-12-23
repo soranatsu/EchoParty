@@ -119,3 +119,17 @@ function lyricPoints(raw,start,stop,n){
 }
 
 
+
+function chooseNetMV(x){
+ modal(x.title,'<p>'+esc(x.artist)+' · '+time(x.duration)+' · NetEase + Bilibili MV</p><form id="pairSearch"><input required maxlength="120"><button class="primary">'+L('搜索','搜尋','検索','Search')+'</button></form><button id="audioOnly">'+L('只播网易云音频','只播網易雲音訊','音声のみ','Audio only')+'</button><div id="pairResults"></div>')
+ const form=$('pairSearch'),input=form.querySelector('input'),box=$('pairResults')
+ input.value=x.title
+ const select=(bv,item)=>{
+  if(!box.isConnected||!dialog.open)return
+  box.searchAbort?.abort()
+  enqueue(x.title,(fb,signal)=>prepareSong(x,{ai:true,bvSelect:{value:bv},matched:Promise.resolve({list:item?[item]:[]})},fb,signal))
+ }
+ $('audioOnly').onclick=()=>select('')
+ form.onsubmit=e=>{e.preventDefault();songVideoSearch(box,input.value,{duration:x.duration,select})}
+ form.requestSubmit()
+}

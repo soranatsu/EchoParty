@@ -107,7 +107,12 @@ function openLists(addr,bind=false){
     const icon=row.querySelector('i');icon.textContent='✓';row.disabled=true
     setTimeout(()=>{row.disabled=false;icon.textContent='＋'},1400)
    }
-   items.append(row)
+   if(listMode){
+    const pair=document.createElement('button'),wrap=document.createElement('div')
+    pair.className='pairMV';pair.textContent=L('配 MV','配 MV','MV 選択','Pair MV')
+    pair.onclick=()=>chooseNetMV(item)
+    wrap.className='cloudTrack';wrap.append(row,pair);items.append(wrap)
+   }else items.append(row)
   }
   more.hidden=!hasMore&&matches.length<=limit;more.disabled=false
   more.textContent=L('加载更多','載入更多','もっと見る','Load more')

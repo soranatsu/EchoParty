@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        runner: [macos-26, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -26,3 +26,29 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
+
+attach:
+    needs: app
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          cd release
+          arm=$(echo EchoParty-v*-macOS-arm64.zip)
+          tag=${arm#EchoParty-}
+          tag=${tag%-macOS-arm64.zip}
+          intel="EchoParty-$tag-macOS-x64.zip"
+          sha256sum "$arm" "$intel"
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          gh release upload "$tag" "$arm" "$intel"

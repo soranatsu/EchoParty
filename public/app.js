@@ -221,8 +221,8 @@ function songbook(){document.body.classList.remove('showPanel')
  set('results','…')
  let results=await get('/find?q='+encodeURIComponent($('q').value)+'&lyric='+Number($('words').checked))
  if(!box.isConnected||!dialog.open||sequence!==request)return
- set('results',results.map((x,i)=>'<div class="row"><div class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(songSource(x))+' · '+esc(x.artist)+' · '+time(x.duration||0)+'</small></div>'+(!x.bv?'<button id="edit'+i+'" title="MV / LRC">'+icon('sliders-horizontal')+'</button>':'')+'<button id="choice'+i+'">'+icon('plus')+'</button></div>').join('')||'<p>'+L('试试歌名或完整 BV 号','試吓歌名','曲名か BV を確認','Try a title or BV')+'</p>')
- results.forEach((x,i)=>{if($('edit'+i))$('edit'+i).onclick=()=>localSong(x);$('choice'+i).onclick=()=>{
+ set('results',results.map((x,i)=>'<div class="row"><div class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(songSource(x))+' · '+esc(x.artist)+' · '+time(x.duration||0)+'</small></div>'+(!x.bv?'<button class="pairMV" id="pair'+i+'">'+L('配 MV','配 MV','MV 選択','Pair MV')+'</button><button id="edit'+i+'" title="MV / LRC">'+icon('sliders-horizontal')+'</button>':'')+'<button id="choice'+i+'">'+icon('plus')+'</button></div>').join('')||'<p>'+L('试试歌名或完整 BV 号','試吓歌名','曲名か BV を確認','Try a title or BV')+'</p>')
+ results.forEach((x,i)=>{if($('pair'+i))$('pair'+i).onclick=()=>chooseNetMV(x);if($('edit'+i))$('edit'+i).onclick=()=>localSong(x);$('choice'+i).onclick=()=>{
  if(x.bv)return matchBili(x)
  enqueue(x.title,(fb,signal)=>prepareSong(x,{ai:true,keep:false},fb,signal))
  }});icons()
@@ -504,7 +504,7 @@ function paintLyrics(index,clock,plan){
  line.append(fr);line.classList.toggle('dense',chars.length>26)
  }
  if(preview.textContent!==following)preview.textContent=following
- paintAlbum(j,tag)
+ paintAlbum(j,tag,clock)
  let n=line.children.length,points=lines.length?timingFor(j,plan).points:[]
  let k=points.findLastIndex(pair=>pair[1]<=clock),lit=0
  if(k>=0){let [x,u]=points[k],[y,v]=points[k+1]||[n,u];lit=x+(y-x)*Math.min(1,(clock-u)/Math.max(.001,v-u))}

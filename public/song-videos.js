@@ -60,7 +60,7 @@ function songVideoSearch(box,query,{select,artist='',duration=0}={}){
    b.title=select?L('用作 MV','用作 MV','MV に設定','Set MV'):add
    b.innerHTML=select?label('film','MV'):label('plus',add)
    b.onclick=()=>{
-    if(select)return select(item.bv)
+    if(select)return select(item.bv,item)
     const song={bv:item.bv,title:item.title,artist:item.author,duration:item.duration,pic:item.pic,searchTitle:original}
     matchBili(song)
    }

@@ -17,11 +17,22 @@ function updateAlbum(){
   if(t.pic)img.src=t.pic;else img.removeAttribute('src')
  }
 }
-function paintAlbum(j,tag){
+let albumMotion=[],albumClock
+function paintAlbum(j,tag,clock){
+ const advance=clock-albumClock
+ albumClock=clock
+ for(const anim of albumMotion){
+  if(Math.abs(advance)>.45||!$('stage').classList.contains('albumMode'))anim.cancel()
+  else if(!playing&&anim.playState==='running')anim.pause()
+  else if(playing&&anim.playState==='paused')anim.play()
+ }
+ albumMotion=albumMotion.filter(a=>a.playState==='running'||a.playState==='paused')
  const stack=$('wordStack'),mode=$('stage').classList.contains('cinema')
  const key=j+':'+mode
  if(albumRow===key)return
- const step=albumRow&&j===Number(albumRow.split(':')[0])+1
+ const step=playing&&advance>=0&&advance<.35&&albumRow===(j-1)+':false'
+ for(const anim of albumMotion)anim.cancel()
+ albumMotion=[]
  albumRow=key
  const clean=i=>(lines[i]?.[1]||'').replace(tag,'')
  for(const [id,i] of [['prior2',j-2],['prior',j-1],['following',j+2]])$(id).textContent=clean(i)
@@ -35,7 +46,23 @@ function paintAlbum(j,tag){
   annotateRow($('next'),clean(j+1),readings.get(lines[j+1]?.[0]))
  }
  if(step&&!mode&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
-  stack.animate([{transform:'translateY(1.1em)',opacity:.82},{transform:'translateY(0)',opacity:1}],{duration:280,easing:'ease-out'})
+  slideAlbumRows(j)
+}
+function slideAlbumRows(j){
+ // Map each phrase back to its previous slot, using actual responsive row heights.
+ const rows=['prior2','prior','line','next','following'].map(id=>{
+  const node=$(id),rect=node.getBoundingClientRect(),css=getComputedStyle(node)
+  return {node,y:rect.top+rect.height/2,size:parseFloat(css.fontSize),opacity:Number(css.opacity),visible:rect.height>0&&css.visibility!=='hidden'}
+ }).filter(r=>r.visible)
+ if(rows.length<2)return
+ const duration=Math.max(100,Math.min(420,((lines[j+1]?.[0]??Infinity)-lines[j][0])*650))
+ albumMotion=rows.map((r,i)=>{
+  const from=rows[i+1],dy=from?from.y-r.y:r.y-rows[i-1].y
+  return r.node.animate([
+   {transform:'translateY('+dy+'px) scale('+(from?from.size/r.size:1)+')',opacity:from?.opacity??0},
+   {transform:'translateY(0) scale(1)',opacity:r.opacity}
+  ],{duration,easing:'cubic-bezier(.22,.68,.26,1)'})
+ })
 }
 function initParts(){
  const bar=document.createElement('div')

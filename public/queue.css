@@ -164,3 +164,9 @@ dialog:has(.sortBili){width:min(94%,785px)}
 #pickPreview{white-space:pre-line;line-height:1.55;color:#ffda87;font-size:14px;max-height:4.65em;overflow:auto}
 #lyricPick .pickActions button{margin:0;padding:11px;flex:1 1 auto;font-size:14px}
 #lyricPick #pickLocal{background:transparent;color:#c7bfd9;font-size:13px;padding:5px}
+
+#body .pairMV{color:#a0e4ff;background:#26334c;white-space:nowrap;font-size:13px;padding:9px}
+#body .cloudTrack,#pairSearch{display:flex;align-items:center;gap:6px}
+#body .cloudTrack .cloudRow,#pairSearch input{flex:1;min-width:0}
+#pairSearch{margin-bottom:10px}
+#pairResults{margin-top:12px}

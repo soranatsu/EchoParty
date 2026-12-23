@@ -81,16 +81,27 @@ const onlineMedia=new Map()
 function statusCacheError(fb){fb.textContent=L('缓存失败，继续点歌','儲存失敗','保存不可','Cache unavailable')}
 async function matchingVideos(x){
  const params=new URLSearchParams({q:x.title+' '+x.artist,title:x.title,artist:x.artist,duration:x.duration})
- let list=await get('/videos?'+params).catch(()=>[])
- if(!Array.isArray(list))list=[]
+ const videos=new Map()
  const normalize=v=>String(v||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
  const title=normalize(x.title),artist=normalize(x.artist)
- const good=list.filter(v=>{
- const text=normalize(v.title)
- return title&&artist&&text.includes(title)&&text.includes(artist)&&Math.abs(v.duration-x.duration)<=5&&!/翻唱|改编|改編|混剪|remix|reaction|cover|伴奏|鼓谱|live版|钢琴/i.test(v.title)
- })
- const official=good.find(v=>/official|官方/i.test(v.title))
- return {list,best:official||good.find(v=>v.rank>=10)}
+ function addRows(rows){
+  if(Array.isArray(rows))for(const v of rows){
+   if(!v?.bv||!v.title||videos.has(v.bv))continue
+   videos.set(v.bv,{...v,rank:songRelevance(v,x.title,x.artist,x.duration)})
+  }
+  const list=[...videos.values()].sort((a,b)=>b.rank-a.rank)
+  const best=list.find(v=>{
+   const text=normalize(v.title)
+   return title&&artist&&text.includes(title)&&(text.includes(artist)||normalize(v.author).includes(artist))&&x.duration>0&&Math.abs(v.duration-x.duration)<=5&&!/翻唱|改编|改編|混剪|remix|reaction|cover|伴奏|鼓谱|\blive\b|钢琴/i.test(v.title)
+  })
+  return {list,best}
+ }
+ let match=addRows(await get('/videos?'+params).catch(()=>[]))
+ if(!match.best&&title){
+  const fallback=await fetch('/watch-search?'+new URLSearchParams({q:x.title,page:1}),{signal:AbortSignal.timeout(4500)}).then(r=>r.json()).catch(()=>null)
+  match=addRows(fallback?.items)
+ }
+ return match
 }
 function initLayout(){
  if((window.echoMac||window.chrome?.webview))document.documentElement.classList.add('native')

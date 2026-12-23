@@ -128,3 +128,7 @@ Cloudflare 的 Windows 客户端随工程放在 bin，版本 2026.12.2，使用�
 npm ci 恢复依赖，npm run build 重新打包浏览器音高与 AI 模块，npm test 在本机 Chrome 运行合成音频、双浏览器回放与断连测试。demo.py 使用 NumPy 生成随附原创曲目。本机使用压缩后的 neon.mp3，远程访客端按同一乐谱在浏览器合成练习曲。public 为客户端，server.js 为服务端，ai.js 为 Basic Pitch 工作线程入口。dev 中是本次开发的历史增量脚本，不参与运行。
 
 
+
+## 桌面更新与 macOS
+
+在账号菜单检查 GitHub 更新，下载后校验 SHA-256。请在结束房间后手动切换版本。macOS 请选择 Apple 芯片 arm64 或 Intel x64 的 ZIP，解压后将 EchoParty.app 放到应用程序目录。测试版仅做本地签名，未经 Apple 公证，系统可能阻止启动。未捆绑 Windows 的 AI 分离运行时。
