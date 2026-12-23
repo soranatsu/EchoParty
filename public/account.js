@@ -29,6 +29,14 @@ async function auth(mode,name,pass){
 function restrictBiliFrame(frame){
  if(!window.chrome?.webview)frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation')
 }
+function biliDeviceOptions(){
+ if(!top.chrome?.webview)return ''
+ return '&echoQuality='+encodeURIComponent(localStorage.echoQuality||'0')+'&official='+Number(localStorage.echoOfficial==='1')
+}
+function playbackLabel(info){
+ if(!info?.direct)return ''
+ return (info.signedIn?L('本机已登录','本機已登入','ログイン済み','Signed in'):L('游客','訪客','ゲスト','Guest'))+' · DASH · '
+}
 function addBiliLogin(panel){
  const group=document.createElement('div')
  group.className='biliSession'
@@ -65,6 +73,17 @@ function addBiliLogin(panel){
    if(film)setBiliQuality($('biliPlayer')||$('video'),film.bv||film.biliMV,pref)
   }
   render();group.append(best)
+  const engine=document.createElement('button')
+  engine.type='button'
+  const official=localStorage.echoOfficial==='1'
+  engine.textContent=official?L('启用内置高清','啟用內置高清','内蔵 HD に戻す','Use built-in HD'):L('切换到官方播放器','轉用官方播放器','公式プレイヤーへ','Use official player')
+  engine.onclick=()=>{
+   localStorage.echoOfficial=official?'0':'1'
+   $('refreshBili')?.click()
+   if(engine.isConnected)engine.textContent=L('设置已保存','設定已儲存','保存しました','Saved')
+  }
+  if($('ktv')?a?.film?.bv:t?.biliMV||t?.bv)group.append(engine)
+  hint.textContent=L('两厅共用本机 B 站登录。默认优先 1080P，高清优先选最高可用档。开启 B 站弹幕时使用官方播放器。','兩廳共用登入。開啟 B 站彈幕會用官方播放器。','両モードでログインを共有。弾幕は公式プレイヤーで再生します。','Shared sign-in. Bilibili comments use the official player.')
  }
  const watch=!!$('ktv')
  if(watch?a?.film?.bv:t?.biliMV||t?.bv){
@@ -104,7 +123,7 @@ function paintMvOptions(data){
  if(!dialog.open||!box||!Array.isArray(data.items))return
  box.replaceChildren()
  const current=document.createElement('small')
- current.textContent=data.width&&data.height?data.width+' × '+data.height:L('可在 B 站播放器内选择可用画质。','可用播放器揀畫質。','プレイヤーで選択してください。','Use the official player controls.')
+ current.textContent=data.width&&data.height?playbackLabel(data)+data.width+' × '+data.height:L('可在 B 站播放器内选择可用画质。','可用播放器揀畫質。','プレイヤーで選択してください。','Use the official player controls.')
  box.append(current)
  for(const item of data.items.slice(0,24)){
   if(typeof item.code!=='string'||typeof item.label!=='string')continue

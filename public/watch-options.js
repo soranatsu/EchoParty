@@ -146,7 +146,7 @@ const filmOptions=(()=>{
  function showQuality(){
   const panel=sheet('quality',qLabel()+' · '+L('仅本机','只限本機','この端末のみ','This device'))
   const opts=qualityInfo?.items||[]
-  if(bridge?.width)panel.append(text('small',L('当前解码','目前解碼','再生中','Playing')+' '+bridge.width+' × '+bridge.height))
+  if(bridge?.width)panel.append(text('small',playbackLabel(qualityInfo)+L('当前解码','目前解碼','再生中','Playing')+' '+bridge.width+' × '+bridge.height))
   if(opts.length){
    const box=document.createElement('div');box.className='qualityList'
    for(const x of opts){
@@ -159,7 +159,7 @@ const filmOptions=(()=>{
    panel.append(box)
   }else panel.append(text('small',L('在 B 站播放器右下角选择清晰度，选好后返回。可选画质由 B 站提供。','喺 B 站播放器右下角揀畫質。','Bilibili の画質メニューで選択してください。','Choose quality at the bottom right of the Bilibili player.')))
   addBiliLogin(panel)
-  panel.append(action(L('打开原生播放器控件','打開原生控制','プレイヤーで選択','Show player controls'),native,'nativeToggle'))
+  if(!qualityInfo?.direct)panel.append(action(L('打开原生播放器控件','打開原生控制','プレイヤーで選択','Show player controls'),native,'nativeToggle'))
  }
  async function mount(film){
   const seq=++request

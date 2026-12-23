@@ -29,7 +29,10 @@ if(!process.env.TESTING)process.on('exit',()=>{
 })
 const leaving=new Map,sessions=new Map,rooms=new Map,tracks=new Map,ips=Object.values(os.networkInterfaces()).flat().filter(x=>x.family==='IPv4'&&!x.internal).map(x=>x.address)
 let port=Number(process.env.PORT||3786),tls=Number(process.env.TLS_PORT||3787)
-const user=req=>{let session=sessions.get(req.headers.cookie?.match(/(?:^|; )ep=([a-f0-9]+)/)?.[1]);return session?.expires>Date.now()?session.user:null}
+// HD diagnostics share the Bilibili WebView profile, never the desktop room cookie.
+const cookieName=process.env.TESTING&&process.env.ECHO_HD_CHECK?'ep_hd_test':'ep'
+const sessionCookie=new RegExp('(?:^|; )'+cookieName+'=([a-f0-9]{32})(?:;|$)')
+const user=req=>{let session=sessions.get(req.headers.cookie?.match(sessionCookie)?.[1]);return session?.expires>Date.now()?session.user:null}
 const io=new(require('socket.io').Server)({maxHttpBufferSize:600000,allowRequest:(q,cb)=>{try{cb(null,remote.permitted(q)&&(!q.headers.origin||new URL(q.headers.origin).host===q.headers.host))}catch{cb(null,false)}}})
 db.exec('CREATE TABLE IF NOT EXISTS room_links (owner TEXT PRIMARY KEY, address TEXT NOT NULL)')
 function entrance(name,renew=false){
@@ -62,17 +65,17 @@ app.post('/auth',limit({windowMs:60000,limit:30}),async(q,r)=>{
  if(remember){
   // This table also holds local registered sessions. Store only a digest of
   // the opaque cookie. Do not persist invitations or browser guests.
-  const previous=q.headers.cookie?.match(/(?:^|; )ep=([a-f0-9]{32})(?:;|$)/)?.[1]
+  const previous=q.headers.cookie?.match(sessionCookie)?.[1]
   if(previous){sessions.delete(previous);db.prepare('DELETE FROM local_guests WHERE token=?').run(digest(previous))}
   db.prepare('INSERT INTO local_guests VALUES(?,?,?)').run(digest(id),name,expires)
  }
  sessions.set(id,{user:name,expires})
- r.cookie('ep',id,{httpOnly:true,sameSite:'lax',maxAge,secure:remote.external(q)&&(!process.env.TESTING||!!process.env.LIVE_CHECK)||q.secure||q.headers['x-forwarded-proto']==='https'}).json({name})
+ r.cookie(cookieName,id,{httpOnly:true,sameSite:'lax',maxAge,secure:remote.external(q)&&(!process.env.TESTING||!!process.env.LIVE_CHECK)||q.secure||q.headers['x-forwarded-proto']==='https'}).json({name})
 })
-app.post('/logout',(q,r)=>{let id=q.headers.cookie?.match(/(?:^|; )ep=(\w+)/)?.[1];if(id){sessions.delete(id);db.prepare('DELETE FROM local_guests WHERE token=?').run(digest(id))}r.clearCookie('ep').end()})
+app.post('/logout',(q,r)=>{let id=q.headers.cookie?.match(sessionCookie)?.[1];if(id){sessions.delete(id);db.prepare('DELETE FROM local_guests WHERE token=?').run(digest(id))}r.clearCookie(cookieName).end()})
 app.get('/.well-known/echoparty',(q,r)=>remote.local(q)?r.json({app:'EchoParty',api:10,http:port,tls,bind:bindAddress}):r.sendStatus(404))
 app.get('/me',(q,r,next)=>{
- let id=q.headers.cookie?.match(/(?:^|; )ep=([a-f0-9]{32})(?:;|$)/)?.[1]
+ let id=q.headers.cookie?.match(sessionCookie)?.[1]
  if(remote.local(q)&&id&&!user(q)){
  let profile=db.prepare('SELECT user,expires FROM local_guests WHERE token=? AND expires>?').get(digest(id),Date.now())
  if(profile)sessions.set(id,profile)
@@ -84,7 +87,7 @@ app.post('/cloud-profile',limit({windowMs:60000,limit:60}),(q,r)=>{
  r.set('Cache-Control','private, no-store')
  const name=user(q),guest=name.includes('·')
  if(!q.is('application/json')||q.body?.account!==name)return r.sendStatus(403)
- const session=sessions.get(q.headers.cookie?.match(/(?:^|; )ep=([a-f0-9]+)/)?.[1])
+ const session=sessions.get(q.headers.cookie?.match(sessionCookie)?.[1])
  const transient=guest&&!remote.local(q)
  if(Object.hasOwn(q.body,'uid')){
   const uid=q.body.uid

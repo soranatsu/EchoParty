@@ -108,11 +108,11 @@ function loadFrame(){
  filmOptions.resetQuality();bridge=null;frameAt=performance.now();screenBox.classList.remove('managed')
  const url=new URL('https://player.bilibili.com/player.html')
  url.search=new URLSearchParams({bvid:film.bv,p:film.part||1,autoplay:+playing,muted:+movie.muted,danmaku:+biliFly,t:pos().toFixed(2)})
- const frame=document.createElement('iframe');frame.id='biliPlayer';restrictBiliFrame(frame);frame.allow='autoplay; fullscreen';frame.title=film.title;frame.src=url
+ const frame=document.createElement('iframe');frame.id='biliPlayer';restrictBiliFrame(frame);frame.allow='autoplay; fullscreen';frame.title=film.title;frame.src=url.href+biliDeviceOptions()
  $('embed').replaceChildren(frame)
 }
-function sendFrame(jump){
- $('biliPlayer')?.contentWindow.postMessage({echo:'transport',bv:a.film.bv,play:playing,volume:movie.volume,seconds:pos(),seek:jump},'https://player.bilibili.com')
+function sendFrame(jump,rate=1){
+ $('biliPlayer')?.contentWindow.postMessage({echo:'transport',bv:a.film.bv,play:playing,volume:movie.volume,seconds:pos(),seek:jump,rate},'https://player.bilibili.com')
 }
 window.addEventListener('message',e=>{
  if(e.origin!=='https://player.bilibili.com'||!$('biliPlayer')||e.source!==$('biliPlayer').contentWindow)return
@@ -243,6 +243,10 @@ function correct(){
  const delta=pos()-movie.currentTime
  if(Math.abs(delta)>.28||movie.paused)alignFile(true)
  else movie.playbackRate=Math.abs(delta)<.022?1:1+Math.max(-.03,Math.min(.03,delta*.32))
+ }else if(bridge?.direct&&performance.now()-bridge.now<600){
+  const drift=pos()-movieTime()
+  if(Math.abs(drift)>.32)sendFrame(true)
+  else sendFrame(false,Math.abs(drift)<.025?1:1+Math.max(-.035,Math.min(.035,drift*.4)))
  }else if(bridge&&Math.abs(movieTime()-pos())>.6)sendFrame(true)
 }
 function calibrate(){

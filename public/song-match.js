@@ -2,9 +2,18 @@
 const normSong=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
 function songTerm(song){
  const title=String(song.title||'').normalize('NFKC')
- const quoted=title.match(/[《「『“]([^》」』”]{1,70})[》」』”]/)?.[1]
+ // Prefer a song after MV / OP / ED over the series or format tag.
+ const quotes=[...title.matchAll(/《([^》]+)》|「([^」]+)」|『([^』]+)』|“([^”]+)”|"([^"]+)"/g)]
+ const candidates=quotes.map(m=>{
+  const value=m.slice(1).find(Boolean).trim()
+  const prefix=title.slice(0,m.index)
+  const weight=/(?:MV|OP|ED|主题曲|片尾曲|插曲|歌曲)\s*[:：]?\s*$/i.test(prefix)?5:m[2]?3:m[1]?2:1
+  return {value,weight}
+ }).filter(x=>x.value.length<=70&&!/^(?:\dK|HD|Hi-Res|HDR|Official|\d+P)\b/i.test(x.value))
+ const quoted=candidates.sort((a,b)=>b.weight-a.weight)[0]?.value
  const clean=title.replace(/【[^】]+】|\[[^\]]+\]/g,' ').trim()||title
- return (quoted||clean).replace(/\([^)]*(?:ver\.?|version|official|版|MV|live)[^)]*\)|\.(?:mp[34]|wav|ogg|flac|m4a|webm)$|\b(?:official|music video|MV|PV|KTV|HD|4K)\b|伴奏|卡拉OK|高清|字幕|原版|消音|完整版/gi,' ').split(/\s*[/|]\s*/)[0].replace(/\s+/g,' ').trim().slice(0,75)
+ const name=quoted?.replace(/\s*\([^)]*[\u3040-\u30ff][^)]*\)\s*$/u,'').trim()||clean
+ return name.replace(/\([^)]*(?:ver\.?|version|official|版|MV|live)[^)]*\)|\.(?:mp[34]|wav|ogg|flac|m4a|webm)$|\b(?:official|music video|MV|PV|KTV|HD|4K)\b|伴奏|卡拉OK|高清|字幕|原版|消音|完整版/gi,' ').split(/\s*[/|]\s*/)[0].replace(/\s+/g,' ').trim().slice(0,75)
 }
 async function getWords(id,signal){
  if(!id)return {}
@@ -12,7 +21,9 @@ async function getWords(id,signal){
  if(!res.ok)return {}
  const body=await res.text()
  const words=body.trim().startsWith('{')?JSON.parse(body):{lrc:body}
- const lines=parse(words.lrc||'')
+ words.lrc=normalizeLrc(words.lrc)
+ if(words.reading)words.reading=normalizeLrc(words.reading)
+ const lines=parse(words.lrc)
  if(!lines.some(([,v])=>v&&!/^(?:纯音乐|純音樂|此歌曲为纯音乐|暂无歌词|instrumental$)/i.test(v)))return {}
  return {...words,lyricId:id}
 }
@@ -29,7 +40,7 @@ async function versions(song,signal){
   const clean=normSong(x.title),short=normSong(x.title.replace(/\s*[(（].*?[)）]\s*/g,''))
   const artist=String(x.artist||'').split(' / ').map(normSong).some(k=>k.length>=2&&full.includes(k))
   const exact=!!clean&&title.includes(clean),same=short===normSong(term)
-  if(!exact&&!(artist&&short.length>=2&&title.includes(short)))continue
+  if(!exact&&!same&&!(artist&&short.length>=2&&title.includes(short)))continue
   if(!artist&&(short.length<2||!same&&short.length<3))continue
   const delta=Math.abs(x.duration-song.duration)
   if(!Number.isFinite(delta)||delta>(artist?10:4)||bad.test(x.title)&&!bad.test(song.title))continue

@@ -101,6 +101,7 @@ function initDeck(){
  s.on('stems',(uid,percent,notes,back,lane)=>{
  const song=a?.lineup?.find(x=>x.uid===uid)
  if(!song)return
+ if(!song.suppliedGuide)notes=cleanGuide(notes)
  Object.assign(song,{percent,notes,back,lane});stemRow(song)
  if(back||percent<0){prepareQueue(false);scheduleStems()}
  if(song===t){noteRange=rangeFor(t.notes||[]);prepareBack();renderDeck()}

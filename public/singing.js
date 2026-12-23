@@ -1,6 +1,37 @@
 // The guide is a pitch ruler. Only reference notes can choose its vertical range.
 let autoTune=null,guideShift=0
 const guideKey=()=>(t?.key||0)+guideShift
+// Keep the raw detector output intact. Apply the same monophonic guide to
+// drawing, syllable alignment and scoring. Never alter a supplied score.
+const cleanedGuides=new WeakMap()
+function cleanGuide(raw){
+ if(!raw?.length)return raw
+ if(cleanedGuides.has(raw))return cleanedGuides.get(raw)
+ const end=n=>n[0]+n[1],near=(l,r)=>l&&r&&r[0]-end(l)<=.055001
+ const result=[]
+ for(let i=0;i<raw.length;i++){
+  const n=raw[i],prev=result.at(-1),next=raw[i+1]
+  const left=near(prev,n),right=near(n,next)
+  const dl=left?Math.abs(prev[2]-n[2]):Infinity
+  const dr=right?Math.abs(next[2]-n[2]):Infinity
+  if(n[1]<.105){
+   // A fast run between two different notes may be intentional.
+   const step=left&&right&&(prev[2]-n[2])*(next[2]-n[2])<0
+   if(!step&&left&&right&&prev[2]===next[2]&&(dl<=1||dl>=8)&&prev[1]>=.115&&next[1]>=.115){
+    prev[1]=end(next)-prev[0];i++;continue
+   }
+   if(!step&&dl===1&&prev[1]>=.14&&dr>1){prev[1]=end(n)-prev[0];continue}
+   if(!step&&dr===1&&next[1]>=.14&&dl>1){result.push([n[0],end(next)-n[0],next[2]]);i++;continue}
+   if(dl>=8&&dr>=8&&n[1]<.095)continue
+  }
+  if(left&&dl===0&&(n[0]-end(prev)<.025||Math.min(prev[1],n[1])<.12)){
+   prev[1]=Math.max(end(n),end(prev))-prev[0]
+  }else result.push(n.slice())
+ }
+ const guide=result.length?result:raw
+ cleanedGuides.set(raw,guide);cleanedGuides.set(guide,guide)
+ return guide
+}
 const pitchPlans=new WeakMap()
 function planPitch(notes){
  const stable=notes.filter(n=>n[1]>=.12)

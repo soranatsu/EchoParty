@@ -1,5 +1,5 @@
 function videoURL(song,play){
- return 'https://player.bilibili.com/player.html?danmaku='+Number(localStorage.biliFly==='on')+'&autoplay='+Number(play)+'&muted='+Number(!!song.biliMV)+'&t='+Math.max(0,pos()).toFixed(2)+'&bvid='+(song.biliMV||song.bv)
+ return 'https://player.bilibili.com/player.html?danmaku='+Number(localStorage.biliFly==='on')+'&autoplay='+Number(play)+'&muted='+Number(!!song.biliMV)+'&t='+Math.max(0,pos()).toFixed(2)+'&bvid='+(song.biliMV||song.bv)+biliDeviceOptions()
 }
 async function findMV(x){
  let box=document.createElement('div');$('title').after(box)
@@ -57,10 +57,10 @@ function rangeFor(notes){
 }
 function pitchName(n){n=Math.round(n);return ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][n%12]+(Math.floor(n/12)-1)}
 function drawGuide(w,h,clock,notes,wordTime=clock){
- const transpose=guideKey(),[low,high]=visiblePitchBounds(noteRange,transpose,notes,clock),x0=Math.round(w*.32),zoom=w/(w<500?6.4:8.6),X=v=>x0+(v-clock)*zoom,Y=n=>28+(high-n)*(h-57)/(high-low)
+ const transpose=guideKey(),[low,high]=visiblePitchBounds(noteRange,transpose,notes,clock),x0=Math.round(w*.32),zoom=w/(w<500?5.5:7.4),X=v=>x0+(v-clock)*zoom,Y=n=>28+(high-n)*(h-57)/(high-low)
  let target
  if(!stream&&!mine()&&performance.now()-lastVoice>260)p=0
- const preview=!playing&&stream&&previewTrace.length,trail=preview?previewTrace:trace
+ const preview=!playing&&stream,trail=preview&&base===0?previewTrace:trace
  const actual=playing||preview?p:0
  g.font='12px "Segoe UI",sans-serif'
  for(let k=Math.ceil(low);k<=high;k++)if(k%3===0){
@@ -72,7 +72,7 @@ function drawGuide(w,h,clock,notes,wordTime=clock){
  if(start+dur<clock-3||start>clock+6)continue
  if(clock>=start&&clock<start+dur)target=n
  const y=Y(Math.max(low,Math.min(high,n)))
- g.fillStyle='#c3b5e5';g.beginPath();g.roundRect(X(start),y-3.8,Math.max(4,dur*zoom-2),7.6,4);g.fill()
+ g.fillStyle='#c3b5e5';g.beginPath();g.roundRect(X(start),y-3.8,Math.max(4,dur*zoom-1),7.6,4);g.fill()
  if(n<low||n>high){g.fillStyle='#fff';g.fillText(n>high?'↑':'↓',X(start),y+3)}
  }
  // Compare the latest measured point to the note *at its timestamp*.
@@ -88,12 +88,21 @@ function drawGuide(w,h,clock,notes,wordTime=clock){
    if(noteIndex(notes,lastSample)>=0)stats.push(null)
   }
  }
- if(trail.length){
- const shift=preview?clock-trail.at(-1)[0]:0
+ if(trail.length||actual){
+ const shift=trail===previewTrace&&trail.length?clock-trail.at(-1)[0]:0
  g.save();g.beginPath();g.rect(0,23,x0+7,h-44);g.clip()
  g.strokeStyle='#62ffed';g.lineWidth=3;g.lineCap='round';g.shadowColor='#14fbe7';g.shadowBlur=9
  g.beginPath();let on=false,last=-1
- for(let [x,y] of trail){if(y)g[on&&x-last<.13?'lineTo':'moveTo'](X(x+shift),Math.max(26,Math.min(h-24,Y(y))));on=!!y;last=x}g.stroke()
+ for(const [x,y] of trail){
+  if(!y)continue
+  // Bridge only brief gaps in the drawing, never add notes to the score.
+  g[on&&x-last<.095?'lineTo':'moveTo'](X(x+shift),Math.max(26,Math.min(h-24,Y(y))))
+  on=true;last=x
+ }
+ g.stroke()
+ if(trail.length===1&&trail[0][1]){
+  g.fillStyle='#62ffed';g.beginPath();g.arc(X(trail[0][0]+shift),Math.max(26,Math.min(h-24,Y(trail[0][1]))),2,0,7);g.fill()
+ }
  if(actual){g.fillStyle='#e2fff9';g.beginPath();g.arc(Math.min(x0,X(sampledAt)),Math.max(26,Math.min(h-24,Y(actual))),4.4,0,7);g.fill()}
  g.restore()
  }

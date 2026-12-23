@@ -49,7 +49,7 @@ function videoSurface(){
  restoreBiliQuality($('video'),data.bv)
  driveVideo(t.bv?(mine()?base:roomClock()):mediaClock(),true)
  }
- lastVideoTime={at:performance.now(),seconds:data.seconds,rate:data.running?1:0,paused:data.paused,muted:data.muted}
+ lastVideoTime={direct:data.direct,at:performance.now(),seconds:data.seconds,rate:data.running?1:0,paused:data.paused,muted:data.muted}
  if(data.ended&&playing&&mine()&&t.bv){playing=false;finish()}
  })
 }
@@ -93,8 +93,8 @@ async function toggleStage(){
  el.classList.add('theater')
  wakeVideo()
 }
-function driveVideo(seconds,seek){
- $('video')?.contentWindow.postMessage({echo:'transport',bv:t.bv||t.biliMV,play:playing,volume:t.bv?music.volume:0,seconds:Math.max(0,seconds),seek},'https://player.bilibili.com')
+function driveVideo(seconds,seek,rate=1){
+ $('video')?.contentWindow.postMessage({echo:'transport',bv:t.bv||t.biliMV,play:playing,volume:t.bv?music.volume:0,seconds:Math.max(0,seconds),seek,rate},'https://player.bilibili.com')
 }
 function waitingForMedia(){
  if(!t)return true
@@ -137,6 +137,14 @@ function checkPlayback(){
  }
  const now=performance.now(),clock=mediaClock()
  if(mine()&&s.connected&&(!t.bv||videoBridge&&lastVideoTime&&now-lastVideoTime.at<1500)&& (t.bv||music.readyState>=1))s.volatile.emit('clock',t.uid,clock,t.revision||0,roomTime.clock())
+ if(videoBridge&&lastVideoTime?.direct&&now-lastVideoTime.at<600&&(t.biliMV||!mine())){
+  const target=t.biliMV?clock:roomClock()
+  const delta=target-lastVideoTime.seconds-lastVideoTime.rate*(now-lastVideoTime.at)/1000
+  const jump=Math.abs(delta)>.32&&now-repairAt>1000
+  driveVideo(target,jump,jump||Math.abs(delta)<.025?1:1+Math.max(-.035,Math.min(.035,delta*.4)))
+  if(jump){repairs++;repairAt=now}
+  return
+ }
  if(now-repairAt<1800)return
  if(t.mv&&mv.paused&&!mv.ended&&!music.paused&&mv.readyState>=2){
  mv.currentTime=clock;mv.play().catch(()=>{});repairs++;repairAt=now

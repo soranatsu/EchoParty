@@ -95,7 +95,12 @@ function chat(name,msg,replay=false){
  let div=document.createElement('div');div.innerHTML='<b>'+esc(name)+'</b>'+esc(msg);let log=$('messages');log.append(div);if(log.children.length>100)log.firstChild.remove();log.scrollTop=log.scrollHeight
  if(!replay&&hall.active()&&localStorage.ktvReactions!=='off'&&['👏','💖','🔥','🌹','🎉'].includes(msg))for(let i=0;i<6;i++){let el=document.createElement('span');el.textContent=msg;el.style.left=10+Math.random()*78+'%';el.style.animationDelay=i*.12+'s';$('reactions').append(el);setTimeout(()=>el.remove(),3500)}
 }
+function normalizeLrc(lrc){
+ // Some NetEase tracks use mm:ss:cc or mm:ss:fff, including the reading track.
+ return String(lrc||'').replace(/\[(\d{1,4}):([0-5]?\d):(\d{1,3})\]/g,'[$1:$2.$3]')
+}
 function parse(lrc){
+ lrc=normalizeLrc(lrc)
  let shift=Number(lrc.match(/\[offset:([+-]?\d+)\]/i)?.[1]||0)/1000
  let out=[];for(let line of lrc.split('\n'))for(let m of line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g))out.push([60*+m[1]+ +m[2]-shift,line.replace(/\[.*?\]/g,'').trim()])
  const credits=/^(作词|作詞|作曲|编曲|編曲|演唱|制作人|製作人|原唱|词|曲|翻译|翻譯|混音|录音|ギター|ボーカル|歌|lyrics|composer|arranger|vocal|music|producer)\s*[:：]/i
@@ -111,11 +116,12 @@ function state(v,resume=false){
   if(!changed&&!t?.bv)$('buffer').textContent='✓'
  }
  if(changed||jumped||!playing||resume)audience.reset(!changed&&!resume)
- if(changed||jumped||was!==playing){voiceTiming.stop();voiceTiming.clearFrame(!changed&&!jumped&&was&&!playing)}
+ if(changed||jumped||was!==playing){voiceTiming.stop();voiceTiming.clearFrame(!changed&&!jumped&&base>0)}
  if(changed||jumped){resetDrag();flushVoices();trace=[];lastSample=-1;p=0;repairAt=performance.now()}
  if(changed){guideShift=0;resetAuto();clearBacking();if($('stage').classList.contains('clean'))$('layers').click()}
  updateOnline();handlePeers()
  if(t?.demo){t.notes=guide;t.title=demoTitle}
+ else if(t?.notes?.length&&!t.suppliedGuide)t.notes=cleanGuide(t.notes)
  if(filmChanged){
  $('stage').style.removeProperty('--aspect')
  lastVideoTime=null
@@ -291,7 +297,9 @@ async function toggleMic(){
  if(stream!==media)return
  processor=new AudioWorkletNode(ctx,'echo-input',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]})
  }catch{if(stream!==media)return;processor=ctx.createScriptProcessor(ctx.sampleRate>60000?2048:1024,1,1)}
- const detector=Pitchy.PitchDetector.forFloat32Array(2048),analysis=new Float32Array(2048)
+ const size=ctx.sampleRate>60000?4096:2048
+ const detector=Pitchy.PitchDetector.forFloat32Array(size),analysis=new Float32Array(size)
+ const trackVoice=voiceTracker()
  const captureNode=processor,pcm24=speechSampler(ctx.sampleRate)
  const processFrame=(x,midpoint)=>{
  if(!stream||processor!==captureNode||!t||t.uid!==micSongId)return
@@ -301,10 +309,11 @@ async function toggleMic(){
  const second=voiceTiming.second(midpoint-(analysis.length-x.length)/(2*ctx.sampleRate))
  if(second==null||playing&&music.seeking)return
  let [hz,c]=detector.findPitch(analysis,ctx.sampleRate)
- p=c>.78&&hz>68&&hz<1100&&x.some(v=>Math.abs(v)>.003)?69+12*Math.log2(hz/440):0
- if(!playing){previewPitch(midpoint,p);if(capture)capture.push(measureVoice(analysis,p?hz:0,ctx.sampleRate,pos()));return}
+ const [measured,display]=trackVoice(hz,c,analysis,midpoint)
+ p=display
+ if(!playing){if(base===0)previewPitch(midpoint,p);if(capture)capture.push(measureVoice(analysis,p?hz:0,ctx.sampleRate,pos()));return}
  // One timestamp per hop for the pitch trace, technique analysis and scoring.
- observeSinging(analysis,p?hz:0,c,ctx.sampleRate,second)
+ observeSinging(analysis,measured?hz:0,c,ctx.sampleRate,second)
  trackPitch(second,p)
  clip.push(x.slice());if(clip.length>ctx.sampleRate*20/x.length)clip.shift()
  const b=pcm24(x)
@@ -404,12 +413,16 @@ async function recap(r){
 function matchBili(video){
  modal(video.title,'<p>'+manual+'</p><button id="plain">'+L('只用视频','淨用影片','動画のみ','Video only')+'</button><form id="match"><input id="matchTitle" required><div class="row"><label><input id="byWords" type="checkbox"> '+L('按歌词','用歌詞','歌詞','Lyrics')+'</label><button class="primary">'+L('匹配网易云歌词','配對網易雲歌詞','歌詞を検索','Match NetEase lyrics')+'</button></div></form><div id="matches"></div>')
  $('plain').onclick=()=>localSong({...video,onlyVideo:true})
- $('matchTitle').value=video.title.match(/《([^》]+)》/)?.[1]||video.title.replace(/【[^】]+】|伴奏|卡拉OK|KTV|高清|字幕|原版|消音/gi,' ').trim()
+ $('matchTitle').value=songTerm(video)||video.title
+ let request=0
  $('match').onsubmit=async e=>{
  e.preventDefault();let box=$('matches');box.textContent='…'
- let list=await get('/find?q='+encodeURIComponent($('matchTitle').value)+'&lyric='+Number($('byWords').checked))
- list=list.filter(x=>x.id).sort((a,b)=>Math.abs(a.duration-video.duration)-Math.abs(b.duration-video.duration))
- box.innerHTML=list.map(x=>'<div class="row"><div class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(x.artist)+' · '+time(x.duration)+'</small><small id="job-'+x.uid+'"></small></div><button>+</button></div>').join('')||'—'
+ const seq=++request,q=$('matchTitle').value.trim(),lyric=$('byWords').checked
+ let list=await get('/find?q='+encodeURIComponent(q)+'&lyric='+Number(lyric)).catch(()=>[])
+ if(seq!==request||!box.isConnected)return
+ const rank=x=>(!lyric&&normSong(x.title)===normSong(q)?20:0)-Math.min(40,Math.abs(x.duration-(video.duration||x.duration)))
+ list=list.filter(x=>x.id).sort((a,b)=>rank(b)-rank(a))
+ box.innerHTML=list.map(x=>'<div class="row"><div class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(x.artist)+' · '+time(x.duration)+'</small><small id="job-'+x.uid+'"></small></div><button>+</button></div>').join('')||L('未找到歌曲，试试原文歌名或按歌词搜。','試下原文歌名或歌詞。','原題または歌詞で検索してください。','Try the original title or search by lyrics.')
  box.querySelectorAll('button').forEach((b,i)=>b.onclick=async()=>{
  let x=list[i],words=await getWords(x.id).catch(()=>({}))
  if(!words.lrc)return toast(L('暂无歌词','未有歌詞','歌詞なし','Lyrics unavailable'))

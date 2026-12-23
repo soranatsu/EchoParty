@@ -141,7 +141,30 @@ const voiceTiming=(()=>{
  return {panel,refresh,stop,taps,amount,clearFrame,mixDelay:()=>explicit?amount():estimate,
   second:(midpoint)=>midpoint<boundary?null:alignedSecond(mediaClock(),ctx.currentTime,midpoint,amount(),t?.bv?1:music.playbackRate)}
 })()
-// While paused, anchor a separate mic-only timeline at the stationary playhead.
+// Never infer a note from the guide. Keep raw accepted pitches for scoring,
+// smooth only the plotted trace. Require confirmation for an abrupt leap.
+function voiceTracker(){
+ let last=0,smooth=0,candidate=0,at=-Infinity
+ return (hz,confidence,frame,time)=>{
+  let energy=0
+  for(const x of frame)energy+=x*x
+  const rms=Math.sqrt(energy/frame.length)
+  const fresh=time>=at&&time-at<.095
+  const raw=hz>68&&hz<1100?69+12*Math.log2(hz/440):0
+  const near=fresh&&Math.abs(raw-last)<2
+  if(!raw||!(confidence>=(near?.66:.78))||!(rms>=(near?.00095:.0018))){
+   candidate=0;return [0,0]
+  }
+  if(fresh&&Math.abs(raw-last)>5&&Math.abs(raw-candidate)>1.3){
+   candidate=raw;return [0,0]
+  }
+  candidate=0
+  smooth=near?smooth+(raw-smooth)*.58:raw
+  at=time;last=raw
+  return [raw,smooth]
+ }
+}
+// Before play, show a live preview. At pause, retain the song trace.
 let previewTrace=[]
 function previewPitch(midpoint,note){
  if(!note&&!previewTrace.length)return

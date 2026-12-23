@@ -14,12 +14,13 @@ using Microsoft.Web.WebView2.WinForms;
 static class Entry {
  public static string Base=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EchoParty");
  public static string Root,Runtime,Data;
- public static bool Check,CheckVideo,CheckBiliAnalysis;
+ public static bool CheckHD,Check,CheckVideo,CheckBiliAnalysis;
  public static EventWaitHandle Wake;
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool SetDllDirectory(string path);
  [STAThread] static int Main(string[] args){
-  CheckVideo=Array.IndexOf(args,"--verify-mv")>=0;
+  CheckHD=Array.IndexOf(args,"--verify-hd")>=0;
+  CheckVideo=CheckHD||Array.IndexOf(args,"--verify-mv")>=0;
   CheckBiliAnalysis=Array.IndexOf(args,"--verify-bili-analysis")>=0;
   Check=CheckVideo||CheckBiliAnalysis||Array.IndexOf(args,"--verify")>=0;
   SetProcessDPIAware();
@@ -105,12 +106,14 @@ class PartyWindow:Form {
   }finally{ResumeLayout(true);}
  }
  async Task CheckFullScreen(CoreWebView2 core,string element){
+  web.Focus();
+  await Task.Delay(200);
   var beforeState=WindowState;
   var bounds=Bounds;
   var normal=RestoreBounds;
   await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate","{\"expression\":\"document.getElementById('full').click()\",\"userGesture\":true}");
   for(int i=0;i<30&&!fullScreen;i++)await Task.Delay(80);
-  if(!fullScreen||FormBorderStyle!=FormBorderStyle.None)throw new Exception("无法进入全屏 "+element);
+  if(!fullScreen||FormBorderStyle!=FormBorderStyle.None)throw new Exception("无法进入全屏 "+element+await core.ExecuteScriptAsync("[document.hasFocus(),document.fullscreenEnabled,!!document.fullscreenElement,typeof document.getElementById('full').onclick,document.getElementById('stage')?.className]"));
   await core.ExecuteScriptAsync("document.getElementById('full').click()");
   for(int i=0;i<30&&fullScreen;i++)await Task.Delay(80);
   await Task.Delay(200);
@@ -149,6 +152,54 @@ class PartyWindow:Form {
     server.Dispose();
    }
   };
+ }
+ const string Probe="addEventListener('message',e=>{const d=e.data;if(e.origin==='https://player.bilibili.com'&&d?.echo==='time'&&e.source===document.querySelector('#video,#biliPlayer')?.contentWindow)window.echoProbe=[!!d.signedIn,!!d.direct,d.width,d.height,d.seconds,d.skew,d.running,d.paused,performance.now(),d.frames,d.audioBytes]})";
+ async Task<string> CheckSync(CoreWebView2Environment env,CoreWebView2 core,string bridge,bool watch){
+  using(var peer=new WebView2{Width=720,Height=460}){
+   Controls.Add(peer);
+   await peer.EnsureCoreWebView2Async(env);
+   var other=peer.CoreWebView2;
+   other.IsMuted=true;
+   other.NewWindowRequested+=(o,e)=>{e.Handled=true;};
+   await other.AddScriptToExecuteOnDocumentCreatedAsync(bridge.Replace(home.TrimEnd('/'),home.TrimEnd('/').Replace("127.0.0.1","localhost")));
+   await other.AddScriptToExecuteOnDocumentCreatedAsync("if(window===top)"+Probe);
+   var hash=await core.ExecuteScriptAsync("location.hash");
+   other.Navigate(home.Replace("127.0.0.1","localhost")+(watch?"watch.html":"")+hash.Trim('"'));
+   string summary="";
+   foreach(string cmd in new[]{"ready","play","pause","seek","resume"}){
+    if(cmd!="ready"){
+     string op=cmd=="seek"?"'seek',32":cmd=="pause"?"'pause'":"'play'";
+     await core.ExecuteScriptAsync(watch?"controls("+op+")":cmd=="seek"?"seekTo(32)":cmd=="pause"?"control('pause',mediaClock())":"control('play')");
+     await Task.Delay(1250);
+    }
+    string ok="Boolean(a?.people.length===2&&window.echoProbe?.[0]&&echoProbe[1]&&echoProbe[3]>=1080&&performance.now()-echoProbe[8]<600&&Math.abs(echoProbe[5])<.16";
+    if(cmd!="ready")ok+=(cmd=="play"||cmd=="resume")?"&&echoProbe[6]&&echoProbe[9]>0&&echoProbe[10]>0":"&&echoProbe[7]";
+    if(cmd=="seek")ok+="&&Math.abs(echoProbe[4]-32)<.25";
+    if(cmd=="resume")ok+="&&echoProbe[4]>32.3";
+    ok+=")";
+    for(int i=0;i<75;i++){
+     if(await core.ExecuteScriptAsync(ok)=="true"&&await other.ExecuteScriptAsync(ok)=="true")break;
+     if(i==74)throw new Exception("HD "+watch+" "+cmd+" "+await core.ExecuteScriptAsync("window.echoProbe")+" / "+await other.ExecuteScriptAsync("window.echoProbe"));
+     await Task.Delay(160);
+    }
+    if(cmd=="ready")continue;
+    var reads=await Task.WhenAll(core.ExecuteScriptAsync("Math.round(echoProbe[4]*1000)"),other.ExecuteScriptAsync("Math.round(echoProbe[4]*1000)"));
+    int diff=Math.Abs(int.Parse(reads[0])-int.Parse(reads[1]));
+    if(diff>400)throw new Exception("Sync "+cmd+" "+diff);
+    summary+=" "+cmd+"="+diff+"ms";
+   }
+   await core.ExecuteScriptAsync(watch?"controls('pause')":"control('pause',mediaClock())");
+   await Task.Delay(400);
+   foreach(int quality in new[]{32,80}){
+    await core.ExecuteScriptAsync(watch?"filmOptions.query('"+quality+"')":"setBiliQuality($('video'),t.bv||t.biliMV,'"+quality+"')");
+    for(int i=0;i<70;i++){
+     await Task.Delay(160);
+     if(await core.ExecuteScriptAsync("Boolean(echoProbe[1]&&echoProbe[7]&&echoProbe[3]==="+(quality==32?480:1080)+")")=="true")break;
+     if(i==69)throw new Exception("HD switch "+quality+" "+await core.ExecuteScriptAsync("window.echoProbe"));
+    }
+   }
+   return summary+" 480p -> 1080p OK";
+  }
  }
  Form biliWindow;
  async void OpenBiliAccount(CoreWebView2Environment env){
@@ -194,6 +245,7 @@ class PartyWindow:Form {
    start.EnvironmentVariables.Remove("NODE_OPTIONS");
    start.EnvironmentVariables.Remove("LIVE_CHECK");
    start.EnvironmentVariables.Remove("TESTING");
+   if(Entry.CheckHD)start.EnvironmentVariables["ECHO_HD_CHECK"]="1";
    if(Entry.CheckBiliAnalysis)start.EnvironmentVariables.Remove("ECHO_TEST_STEMS");
    start.EnvironmentVariables["PORT"]="3786";start.EnvironmentVariables["TLS_PORT"]="3787";
    if(Entry.Check){start.EnvironmentVariables["TESTING"]="1";start.EnvironmentVariables["PORT"]="15886";start.EnvironmentVariables["TLS_PORT"]="15887";}
@@ -207,7 +259,7 @@ class PartyWindow:Form {
    var line=await ready.Task;
    if(closing)return;
    home="http://127.0.0.1:"+int.Parse(line.Split(' ')[1])+"/";
-   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Entry.Base,Entry.Check?"VerifyView":"WebView"));
+   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Entry.Base,Entry.Check&&!Entry.CheckHD?"VerifyView":"WebView"));
    if(closing)return;
    web=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=night};
    Controls.Add(web);
@@ -243,6 +295,7 @@ class PartyWindow:Form {
    core.NavigationCompleted+=(o,e)=>loaded.TrySetResult(e.IsSuccess);
    if(Entry.Check)await core.AddScriptToExecuteOnDocumentCreatedAsync(
     "if(window===top&&location.origin==='"+home.TrimEnd('/')+"')window.addEventListener('load',()=>setTimeout(()=>window.open('https://www.bilibili.com/','_blank'),0),{once:true})");
+   if(Entry.CheckHD)await core.AddScriptToExecuteOnDocumentCreatedAsync("if(window===top)"+Probe);
    core.Navigate(home);
    if(await Task.WhenAny(loaded.Task,Task.Delay(18000))!=loaded.Task||!await loaded.Task)throw new Exception("本机页面加载失败");
    web.BringToFront();loading.Visible=false;web.Focus();
@@ -309,6 +362,7 @@ class PartyWindow:Form {
      if(await core.ExecuteScriptAsync("Boolean(lastVideoTime?.seconds>21&&Math.abs(mediaClock()-lastVideoTime.seconds)<.7)")!="true")throw new Exception("MV 拖动后时间校验失败");
      using(var png=File.Create(Path.Combine(Entry.Base,"verify-video.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
      line+=" visible MV, seek OK";
+     if(Entry.CheckHD){await core.ExecuteScriptAsync("control('pause',mediaClock())");line+=" KTV "+await core.ExecuteScriptAsync("window.echoProbe")+await CheckSync(env,core,bridge,false);}
      if(await core.ExecuteScriptAsync("Boolean($('mvQuality').offsetWidth && ($('mvQuality').click(),$('biliSignIn') && $('refreshBili')))")!="true")throw new Exception("MV 画质菜单未加载");
      await core.ExecuteScriptAsync("dialog.close()");
     }
@@ -376,6 +430,7 @@ class PartyWindow:Form {
      await Task.Delay(650);
      if(await core.ExecuteScriptAsync("Boolean(!playing && bridge?.paused && Math.abs(bridge.seconds-pos())<.5)")!="true")throw new Exception("观影厅暂停失败");
      line+=" video play/seek/pause OK";
+     if(Entry.CheckHD)line+=" Watch "+await core.ExecuteScriptAsync("window.echoProbe")+await CheckSync(env,core,bridge,true);
      await core.ExecuteScriptAsync("$('chooseQuality').click()");
      for(int i=0;i<25;i++){
       await Task.Delay(180);
@@ -385,11 +440,12 @@ class PartyWindow:Form {
      if(result=="true")line+=" quality menu OK";
      else if(await core.ExecuteScriptAsync("Boolean(document.querySelector('#filmSheet .nativeToggle') && !playing)")=="true")line+=" native quality controls OK";
      else throw new Exception("画质菜单校验失败");
+     if(!Entry.CheckHD){
      await core.ExecuteScriptAsync("filmOptions.close();$('account').click();$('biliSignIn').click()");
      for(int i=0;i<55&&(biliWindow==null||biliWindow.Tag==null);i++)await Task.Delay(175);
      if(biliWindow==null||biliWindow.Tag==null)throw new Exception("官方登录页未就绪");
      biliWindow.Close();
-     line+=" official Bilibili login window OK";
+     line+=" official Bilibili login window OK";}
     }
     File.WriteAllText(Path.Combine(Entry.Base,"verify.txt"),Build.Id+" "+line+" WebView2 ready, compact layout, guest queue, maximized OK");
     Close();
