@@ -26,6 +26,9 @@ async function auth(mode,name,pass){
 }
 
 // No Bilibili credentials ever pass through the room server.
+function restrictBiliFrame(frame){
+ if(!window.chrome?.webview)frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation')
+}
 function addBiliLogin(panel){
  const group=document.createElement('div')
  group.className='biliSession'

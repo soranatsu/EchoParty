@@ -79,6 +79,7 @@ class PartyWindow:Form {
  Label loading;
  string home,diagnostic="";
  bool closing=false,fullScreen;
+ int blockedAutomaticPopups;
  FormWindowState priorState;
  Rectangle priorBounds;
  FormBorderStyle priorStyle;
@@ -220,11 +221,28 @@ class PartyWindow:Form {
     if(!e.Source.StartsWith(home,StringComparison.OrdinalIgnoreCase))return;
     if(e.WebMessageAsJson=="\"echoparty-bili-login\"")OpenBiliAccount(env);
    };
-   core.NewWindowRequested+=(o,e)=>{e.Handled=true;Uri u;if(Uri.TryCreate(e.Uri,UriKind.Absolute,out u)&&u.Scheme=="https")Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});};
+   core.NewWindowRequested+=(o,e)=>{
+    e.Handled=true;
+    if(!e.IsUserInitiated){
+     if(Entry.Check)blockedAutomaticPopups++;
+     return;
+    }
+    Uri source,local,destination;
+    var sourceFrame=e.OriginalSourceFrameInfo;
+    if(sourceFrame==null)return;
+    if(!Uri.TryCreate(home,UriKind.Absolute,out local)||
+       !Uri.TryCreate(sourceFrame.Source,UriKind.Absolute,out source)||
+       !Uri.TryCreate(e.Uri,UriKind.Absolute,out destination))return;
+    if(destination.Scheme!=Uri.UriSchemeHttps||
+       Uri.Compare(local,source,UriComponents.SchemeAndServer,UriFormat.SafeUnescaped,StringComparison.OrdinalIgnoreCase)!=0)return;
+    if(!Entry.Check)Process.Start(new ProcessStartInfo(destination.AbsoluteUri){UseShellExecute=true});
+   };
    core.NavigationStarting+=(o,e)=>{if(!e.Uri.StartsWith(home,StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
    core.ContainsFullScreenElementChanged+=(o,e)=>SetFullScreen(core.ContainsFullScreenElement);
    var loaded=new TaskCompletionSource<bool>();
    core.NavigationCompleted+=(o,e)=>loaded.TrySetResult(e.IsSuccess);
+   if(Entry.Check)await core.AddScriptToExecuteOnDocumentCreatedAsync(
+    "if(window===top&&location.origin==='"+home.TrimEnd('/')+"')window.addEventListener('load',()=>setTimeout(()=>window.open('https://www.bilibili.com/','_blank'),0),{once:true})");
    core.Navigate(home);
    if(await Task.WhenAny(loaded.Task,Task.Delay(18000))!=loaded.Task||!await loaded.Task)throw new Exception("本机页面加载失败");
    web.BringToFront();loading.Visible=false;web.Focus();
@@ -236,6 +254,9 @@ class PartyWindow:Form {
      if(result=="true")break;
     }
     if(result!="true")throw new Exception("练习曲和房间初始化未完成");
+    for(int i=0;i<30&&blockedAutomaticPopups==0;i++)await Task.Delay(100);
+    if(blockedAutomaticPopups==0)throw new Exception("自动弹窗未被拦截");
+    line+=" automatic popups blocked";
     if(Entry.CheckBiliAnalysis){
      await core.ExecuteScriptAsync("$('quickAdd').click();$('q').value='BV1JHLUz4EUy';$('bsearch').click()");
      for(int i=0;i<160;i++){

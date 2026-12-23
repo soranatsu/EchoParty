@@ -108,7 +108,7 @@ function loadFrame(){
  filmOptions.resetQuality();bridge=null;frameAt=performance.now();screenBox.classList.remove('managed')
  const url=new URL('https://player.bilibili.com/player.html')
  url.search=new URLSearchParams({bvid:film.bv,p:film.part||1,autoplay:+playing,muted:+movie.muted,danmaku:+biliFly,t:pos().toFixed(2)})
- const frame=document.createElement('iframe');frame.id='biliPlayer';frame.allow='autoplay; fullscreen';frame.title=film.title;frame.src=url
+ const frame=document.createElement('iframe');frame.id='biliPlayer';restrictBiliFrame(frame);frame.allow='autoplay; fullscreen';frame.title=film.title;frame.src=url
  $('embed').replaceChildren(frame)
 }
 function sendFrame(jump){

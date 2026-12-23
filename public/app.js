@@ -129,7 +129,7 @@ function state(v,resume=false){
  
  $('stage').classList.toggle('film',!!(t?.bv||t?.biliMV))
  if(t?.bv||t?.biliMV){
- let frame=document.createElement('iframe');frame.id='video';frame.allow='autoplay';frame.src=videoURL(t,playing);frame.style='width:100%;height:180px;border:none;border-radius:14px';$('lyric').before(frame)
+ let frame=document.createElement('iframe');frame.id='video';restrictBiliFrame(frame);frame.allow='autoplay';frame.src=videoURL(t,playing);frame.style='width:100%;height:180px;border:none;border-radius:14px';$('lyric').before(frame)
  }}
  if(changed||(!t&&stream))handoffMic(old)
  if(changed){
