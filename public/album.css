@@ -41,10 +41,12 @@
   bottom:max(72px,calc(56px + env(safe-area-inset-bottom)))
  }
 }
-.cinema .duo{display:grid;gap:.65cqh;grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,1fr);align-items:end;filter:drop-shadow(0 1px 3px black)}
-.cinema .duo #nowLine,.cinema .duo #nextWrap{text-align:left;min-width:0}
-.cinema .duo.swap #nextWrap{grid-row:1}
-.cinema .duo.swap #nowLine,.cinema .duo:not(.swap) #nextWrap{text-align:right}
+.cinema .duo{position:relative;display:grid;gap:.65cqh;grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,1fr);align-items:end;filter:drop-shadow(0 1px 3px black)}
+/* Anchor the countdown above both slots, including right-hand entries. */
+.cinema .duo #nowLine{position:static}
+.cinema .duo #nowLine,.cinema .duo #nextWrap{min-width:0}
+.cinema .duo:not(.swap) #nowLine,.cinema .duo.swap #nextWrap{grid-area:1/1;text-align:left}
+.cinema .duo.swap #nowLine,.cinema .duo:not(.swap) #nextWrap{grid-area:2/1;text-align:right}
 #stage.cinema #lyric .duo :is(#line,#next),#stage.cinema #lyric .duo #line.dense{
  display:block;white-space:pre;overflow:hidden;margin:0;padding:.04em .07em .06em;letter-spacing:.01em;text-wrap:nowrap;text-align:inherit;line-height:1.23;
  font-size:clamp(17px,min(5.05cqw,6.4cqh),104px);font-weight:800;-webkit-text-stroke:.024em #10071699;filter:drop-shadow(0 2px 2px #000) drop-shadow(0 1px 6px #050319);text-shadow:none
@@ -57,9 +59,9 @@
  font:650 var(--rubySize)/1.16 'Segoe UI',sans-serif;letter-spacing:0;-webkit-text-stroke:0;white-space:nowrap;
  background:linear-gradient(to right,var(--lyric-ink,#54baff) var(--lit,0%),white var(--lit,0%));background-clip:text;color:transparent
 }
-.cinema .duo #countIn{left:0;transform:none}
+.cinema .duo #countIn{bottom:calc(100% + 3px);left:0;transform:none}
 .cinema .duo.swap #countIn{left:auto;right:0}
-.cinema .duo.swap:has(#countIn:not([hidden])) #nextWrap{opacity:0}
+#stage.cinema #lyric #wordStack.duo #next{display:block}
 @container(max-height:340px){
  #stage.cinema #lyric .duo :is(#line,#next),#stage.cinema #lyric .duo #line.dense{font-size:clamp(14px,5.8cqh,20px)}
 }
