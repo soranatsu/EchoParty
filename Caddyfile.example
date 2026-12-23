@@ -1,0 +1,6 @@
+ktv.example.org {
+    request_body {
+        max_size 305MB
+    }
+    reverse_proxy 127.0.0.1:3786
+}

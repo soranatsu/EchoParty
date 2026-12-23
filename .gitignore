@@ -1,0 +1,16 @@
+node_modules/
+data/
+release/
+bin/
+.wrangler/
+.env*
+*.exe
+*.dll
+*.zip
+*.pfx
+*.pem
+desktop/Build.cs
+desktop/party.ico
+website/site/stage.html
+website/site/theatre.html
+website/site/web-capture.js

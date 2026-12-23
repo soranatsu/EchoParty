@@ -1,0 +1,33 @@
+{
+  "name": "echoparty-catalog",
+  "main": "catalog-gateway.js",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CATALOG",
+        "class_name": "Catalog"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Catalog"
+      ]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "LIMIT",
+      "namespace_id": "48723",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    }
+  ]
+}

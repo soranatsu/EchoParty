@@ -1,0 +1,155 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#f9f5ff;--muted:#b6afc7;--line:#ffffff16;--glass:#1b1929;--mint:#7de5cf;--rose:#ff83ac}
+body{margin:0;background:radial-gradient(ellipse at 20% 16%,#241b36,transparent 52%),#0d0c15;color:var(--ink);font:15px/1.55 'Segoe UI','Microsoft YaHei UI',sans-serif}
+button,input,select{border:none;color:inherit;font:inherit;min-width:0;border-radius:11px;padding:9px 13px;background:#ffffff0d}
+button,select{cursor:pointer}button{font-weight:600;white-space:nowrap;justify-content:center}
+button:hover{background-color:#ffffff21}button:disabled{opacity:.46;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+svg{width:19px;height:19px;flex:none}
+[hidden]{display:none!important}
+header,.brand,nav,nav>span,.roomBar,.line,button,.media,.actions,.row{display:flex;align-items:center;gap:9px}
+header{height:68px;padding:0 3.2%;border-bottom:1px solid var(--line);background:#0e0d17df}
+.brand{font-size:24px;font-weight:800;letter-spacing:-.9px}
+nav{padding:4px;border:1px solid var(--line);border-radius:14px;gap:2px;margin-left:15px}
+nav button,nav>span{padding:6px 15px;font-size:14px;background:none;color:var(--muted)}
+nav>span{color:#ffe5ed;background:#ff639e24;border-radius:10px;font-weight:650}
+select,option{background:#221f32}
+.grow{flex:1;min-width:0}
+#status,#code,small,p,#count{color:var(--muted);font-size:13px}
+#status.on:before,#sync.ready:before{content:"";display:inline-block;width:7px;height:7px;background:var(--mint);margin:0 7px 2px 0;border-radius:50%}
+main{max-width:2090px;margin:auto;height:calc(100dvh - 68px);padding:18px 3.2% 24px;display:flex;flex-direction:column}
+.roomBar{margin-bottom:14px}
+h1,h2,p{margin:0}
+h1{font-size:25px}h2{font-size:18px}
+#code{letter-spacing:1px}
+.primary{background:linear-gradient(108deg,#fa497c,#ce4f9f);box-shadow:0 5px 18px #ff418922;color:white}
+.primary:hover{filter:brightness(1.1)}#invite,#switch{background:#b199ff20;color:#e2ccff}
+#layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(276px,24vw,410px);gap:20px;min-height:0;flex:1}
+#left,aside{display:flex;flex-direction:column;min-width:0;min-height:0}
+#screen,aside,.media,dialog{background:var(--glass);border:1px solid var(--line);border-radius:19px}
+#screen{flex:1;position:relative;overflow:hidden;background:#05050a;isolation:isolate;container-type:size}
+#screen:fullscreen,#screen.theater{width:100vw;height:100dvh;border-radius:0;border:none}
+#screen.theater{position:fixed;inset:0;z-index:90}
+body:has(.theater){overflow:hidden}
+#movie,#embed,#embed iframe,#curtain,#house,#center,#flying{position:absolute;inset:0;width:100%;height:100%;border:none}
+#movie{object-fit:contain;background:#030306}#embed:empty{display:none}
+#screen.managed iframe{pointer-events:none}
+#curtain,#center{display:grid;place-items:center}
+#house{z-index:-1}
+#intro{text-align:center;max-width:96%;padding-bottom:6cqh}
+#intro>svg{width:clamp(42px,9cqh,78px);height:auto;color:#ffbdd2;stroke-width:1.4;filter:drop-shadow(0 0 16px #ff89a66b)}
+#headline{font-size:clamp(23px,min(5cqw,7cqh),48px);line-height:1.4;letter-spacing:.025em;margin:9px 0}
+#sub{font-size:clamp(13px,2.65cqh,18px);color:#e2d8ed}
+.actions{justify-content:center;gap:12px;margin-top:5cqh}
+.actions button{padding:13px 21px;border:1px solid #ffffff1a;font-size:16px}
+#file{background:#20142ede}
+#center{z-index:4;background:#0504124f;pointer-events:none}
+#center button{pointer-events:auto}
+#bar{position:absolute;z-index:5;bottom:0;left:0;right:0;padding:34px 2.4% max(12px,env(safe-area-inset-bottom));background:linear-gradient(transparent,#070713db 46%,#070713fa);transition:opacity .22s}
+.quiet #bar{opacity:0;pointer-events:none}
+.quiet:after{content:"";position:absolute;inset:0;z-index:6;cursor:none}
+#bar button{background:transparent;padding:8px}#bar button:hover{background:#ffffff1d}
+#bar #play{background:#f6558e;border-radius:50%;width:42px;height:42px}#play svg{fill:white}
+#bar #mic{background:#ffffff15;padding-inline:12px}#mic.on,#bar button.on,#lock.on{color:var(--mint);background:#41fcd211}
+#bar .keys{margin-top:5px}
+time{font-size:13px;font-variant-numeric:tabular-nums}
+input[type=range]{accent-color:#f8689a;padding:0;cursor:pointer;height:22px}
+#seek{flex:1;touch-action:none}#volume{width:min(13%,134px)}
+#osd{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:8;background:#19152adb;color:white;padding:8px 17px;border-radius:10px;text-align:center;pointer-events:none}
+#flying{pointer-events:none;overflow:hidden;z-index:3}
+#flying span{position:absolute;left:100%;white-space:nowrap;color:#fff;font-size:clamp(17px,2.2cqw,32px);font-weight:700;text-shadow:0 2px 4px black,0 0 7px black;-webkit-text-stroke:1px #0005;animation:fly 9s linear forwards}
+@keyframes fly{to{transform:translateX(calc(-100cqw - 100%))}}
+.media{flex:none;padding:14px 18px;margin-top:14px;gap:10px}
+.media strong,small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.media strong{font-size:17px}#sync{margin-top:3px}
+aside{padding:18px}
+.roll{margin-bottom:12px}#count{padding:1px 9px;background:#ffffff0d;border-radius:16px}
+#list{flex:none;display:flex;gap:14px;overflow:auto;padding-bottom:15px}
+.person{display:grid;justify-items:center;gap:4px;width:62px;flex:none;font-size:11px;color:#ddd8f0}
+.person b{display:grid;place-items:center;width:39px;height:39px;border-radius:50%;font-size:16px;background:#874870;border:2px solid transparent;color:white}
+.person.live b{border-color:var(--mint)}
+.person.talk b{box-shadow:0 0 12px #4ff5cf99}
+.person span{width:100%;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chatTitle{border-top:1px solid var(--line);padding-top:14px}
+#messages{overflow:auto;overflow-wrap:anywhere;min-height:40px;flex:1;padding:8px 0}
+#messages div{margin:8px 0}
+#messages b{font-size:13px;color:#d5b8ff;margin-right:9px}
+#messages .self b{color:var(--mint)}
+#react{display:flex;gap:3px;margin:5px 0}#react button{font-size:20px;padding:3px;background:none;flex:1}#react button:hover{background:#ffffff13}
+#chat{padding:4px;background:#0e0e19;border-radius:13px}
+#message{flex:1;background:none}#chat button{color:var(--rose)}
+dialog{background:#221e33;color:var(--ink);padding:24px;width:min(500px,95vw);max-height:92dvh;overflow:auto}
+dialog::backdrop{background:#060514ad;backdrop-filter:blur(7px)}
+.close{float:right;padding:7px}
+dialog h2{font-size:21px;margin-bottom:20px}
+#body{display:grid;gap:12px;clear:both}
+#body input,#body select{width:100%}
+#qr{width:min(225px,75vw);justify-self:center;border-radius:12px}
+#body .row{flex-wrap:wrap}
+#toast{position:fixed;z-index:100;bottom:8%;left:50%;transform:translateX(-50%);max-width:95%;background:#332842;padding:10px 20px;border-radius:12px}
+#toast:empty{display:none}
+@media(max-width:875px){
+ header{height:54px;padding:0 2%}.brand span,#status,#code{display:none}nav{margin-left:2px}
+ nav button,nav>span{padding:5px 8px;font-size:13px;gap:5px}
+ select{font-size:13px;max-width:91px;padding:7px}
+ main{height:auto;min-height:calc(100dvh - 54px);padding:9px 2%}
+ #layout{display:flex;flex-direction:column;gap:9px;flex:auto}
+ h1{font-size:19px}h2{font-size:16px}
+ .roomBar{margin-bottom:9px;gap:6px}.roomBar button,.media button{padding:8px;font-size:13px}
+ #screen{flex:none;width:100%;height:clamp(248px,56vw,55dvh);border-radius:13px}
+ .media{padding:8px 11px;margin-top:8px;border-radius:12px}
+ .media strong{font-size:14px}#sync{font-size:11px;white-space:normal;line-height:1.25}
+ aside{padding:11px 13px;flex:1;border-radius:14px}
+ .roll{margin-bottom:6px}#list{padding-bottom:7px}#chatTitle{padding-top:7px}
+ .person{width:54px}.person b{height:33px;width:33px}
+ #messages{flex:1 0 92px;height:0;max-height:35dvh;padding:0}
+ #message{font-size:16px;padding:6px}
+}
+@media(max-width:520px){
+ #invite span,#lock span,#lang:has(option:checked[lang]){display:none}
+ #roomTitle{font-size:17px}#online{gap:5px}
+ .roomBar button{padding:8px 10px}
+ header{gap:5px}#switch{padding:7px}
+}
+@container(max-width:640px){
+ #bar{padding:20px 10px 7px}.line{gap:5px}#bar .keys{margin-top:0;justify-content:space-between}
+ #bar button,#bar #mic{padding:6px}#bar #play{width:34px;height:34px}
+ #volume,#bar button span{display:none}
+ #intro>svg{width:34px}#headline{font-size:21px;margin:4px 0}#sub{font-size:12px}
+ .actions button{padding:8px 12px;font-size:13px}
+ #osd{font-size:12px;max-width:94%}
+}
+@media(max-height:570px) and (min-width:876px){
+ header{height:48px}main{height:calc(100dvh - 48px);padding:6px 2%}aside{padding:9px}#list{padding-bottom:7px}.roomBar{margin-bottom:6px}.media{margin-top:6px;padding:6px 10px}
+}
+
+#bvForm{display:grid;gap:13px}#bar #mic{font-size:16px;min-width:94px;min-height:45px;border:1px solid #ffffff22}#bar #mic.on{background:#b21a56;color:#fff}#bar #mic svg{width:22px;height:22px}
+@container(max-width:640px){#bar #mic{min-width:42px;min-height:40px}#bar .keys{gap:2px}}
+/* Keep the lobby actions outside the area reserved for transport controls. */
+#bar{pointer-events:none}
+#screen:not(.quiet) #bar :is(button,input){pointer-events:auto}
+@container(max-height:450px){
+ #intro{padding-bottom:92px}
+ #intro>svg{width:34px}
+ #headline{font-size:22px;margin:4px 0}
+ #sub{font-size:13px}
+ .actions{margin-top:12px}
+ .actions button{padding:9px 14px;font-size:14px}
+}
+@container(max-height:290px){
+ #intro>svg{display:none}
+ #headline{font-size:20px}
+ #sub{font-size:12px}
+ .actions{gap:8px;margin-top:10px}
+ .actions button{padding:8px 11px;font-size:13px}
+}
+@container(max-height:217px){
+ #sub{display:none}
+ #intro{padding-bottom:82px}
+ #bar{padding-block:6px}
+}
+@container(max-width:340px){
+ .actions button{gap:5px;padding-inline:7px}
+}
+/* The cross-origin web player accepts mute, but cannot report a slider volume. */
+#screen:not(.managed) #embed:not(:empty) ~ #bar #volume{display:none}

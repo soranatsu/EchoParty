@@ -1,0 +1,11 @@
+<section id="studio" aria-labelledby="roomName">
+<div class="roomTitle"><h2 id="roomName"></h2><small id="solo"></small></div>
+<div class="deck"><video id="media" playsinline preload="metadata"></video>
+<div class="record"><div class="vinyl"><svg viewBox="0 0 40 40" width="24%" fill="#fff"><path d="M14 8v19a6 5 0 1 0 3 4V15l14-3v12a6 5 0 1 0 3 4V4Z"/></svg></div></div>
+<div id="songName"></div><div id="verse"></div><div id="pitch" hidden></div>
+<div class="bottom"><div class="timeline"><time id="at">0:00</time><input id="seek" aria-label="Progress" type="range" min="0" max="40" value="0" step=".01"><time id="duration">0:40</time></div>
+<div class="actions">
+<button type="button" id="play" aria-label="Play"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3L21 12 6 21Z"/></svg></button>
+<button type="button" id="mic"></button><button type="button" id="load"></button><button type="button" id="demo" hidden></button>
+<input hidden id="files" type="file" multiple accept="audio/*,video/*,.lrc"></div></div>
+</div><p id="privacy" role="status"></p></section>

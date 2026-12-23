@@ -1,0 +1,84 @@
+#nowLine{position:relative}
+#albumSide[hidden],#songParts[hidden],.extraLine{display:none}
+#stage.albumMode{container-type:size}
+#stage.albumMode #lyric{container-type:size;display:flex;align-items:center;justify-content:center;flex:1 1 0;min-height:0;overflow:hidden;gap:3cqw;padding:0 2cqw;margin:0}
+.albumMode #albumSide{width:min(26cqw,70cqh);flex:none}
+#albumArt{width:100%;aspect-ratio:1;position:relative;display:grid;place-items:center;border-radius:9%;overflow:hidden;background:radial-gradient(ellipse at 65% 100%,#ff6e8666,transparent 70%),linear-gradient(150deg,#653fbc,#211546 63%,#75285f);box-shadow:0 12px 27px #09031c75,inset 0 0 0 1px #ffffff33}
+#albumArt span{display:grid;place-items:center;color:#ffcde2;width:80%;aspect-ratio:1;font-size:min(5cqw,15cqh);border-radius:50%;background:radial-gradient(circle,#ba5288 0%,#aa3877 26%,transparent 27%),repeating-radial-gradient(circle,#fff1 1px,transparent 2px 4px),conic-gradient(#130c20,#6b527c,#201329,#120d28,#493e73,#140e27);box-shadow:0 4px 14px #08031566}
+#albumArt img{position:absolute;inset:0;object-fit:cover;width:100%;height:100%}
+#albumTitle,#albumBy{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+#albumTitle{margin-top:3cqh;font-size:clamp(14px,2.1cqw,28px)}
+#albumBy{font-size:clamp(12px,1.5cqw,20px);margin-top:3px;color:#d6c7e7}
+.albumMode #wordStack{min-width:0;flex:1;display:grid;grid-template-columns:minmax(0,1fr);gap:3.6cqh}
+/* Use the available lyric area for all rows. A long phrase scrolls at the same size. */
+#stage.albumMode #lyric #line{display:block;white-space:pre;text-wrap:nowrap;overflow:hidden;font-size:clamp(21px,min(3.8cqw,14cqh),72px);line-height:1.35;min-height:1.35em}
+#stage.albumMode #lyric #next,.albumMode .extraLine{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:1.5;min-height:1.5em;color:#eee5ffcf;font-size:clamp(13px,min(2.18cqw,8.8cqh),38px);font-weight:500;margin:0}
+.albumMode #prior2,.albumMode #following{opacity:.55}
+@container (max-height:155px){
+ .albumMode #prior2,.albumMode #following,.albumMode #albumBy{display:none}
+ .albumMode #albumSide{width:min(22cqw,72cqh)}
+}
+@container (max-height:82px){
+ .albumMode #albumSide,.albumMode #prior,.albumMode #nextWrap{display:none}
+ .albumMode #wordStack:has(#countIn:not([hidden])){padding-top:16px}
+}
+@container (max-width:430px) and (min-height:245px){
+ .albumMode #albumSide{width:23cqw}
+ #stage.albumMode #lyric #line{font-size:clamp(21px,6.7cqw,27px)}
+ #stage.albumMode #lyric #next,.albumMode .extraLine{font-size:clamp(14px,4.5cqw,18px)}
+}
+.albumMode #wordStack:has(#countIn:not([hidden])) #prior{visibility:hidden}
+#stage.cinema #lyric:has(.duo),#stage.cinema.film.quiet:not(.clean) #lyric:has(.duo){
+ left:max(12px,1.15cqw,env(safe-area-inset-left));right:max(12px,1.15cqw,env(safe-area-inset-right));width:auto;max-width:none;margin-inline:0!important;padding:0;background:none;backdrop-filter:none
+}
+/* Leave room for the Bilibili seek bar even after our own controls fade.
+   Reserve it on both rows, including ruby and the count-in, without moving the MV. */
+#stage.cinema.film #lyric:has(#wordStack.duo){
+ bottom:max(96px,10.5cqh,calc(78px + env(safe-area-inset-bottom)))
+}
+@container (max-height:425px){
+ #stage.cinema.film #lyric:has(#wordStack.duo){
+  bottom:max(72px,calc(56px + env(safe-area-inset-bottom)))
+ }
+}
+.cinema .duo{display:grid;gap:.65cqh;grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,1fr);align-items:end;filter:drop-shadow(0 1px 3px black)}
+.cinema .duo #nowLine,.cinema .duo #nextWrap{text-align:left;min-width:0}
+.cinema .duo.swap #nextWrap{grid-row:1}
+.cinema .duo.swap #nowLine,.cinema .duo:not(.swap) #nextWrap{text-align:right}
+#stage.cinema #lyric .duo :is(#line,#next),#stage.cinema #lyric .duo #line.dense{
+ display:block;white-space:pre;overflow:hidden;margin:0;padding:.04em .07em .06em;letter-spacing:.01em;text-wrap:nowrap;text-align:inherit;line-height:1.23;
+ font-size:clamp(17px,min(5.05cqw,6.4cqh),104px);font-weight:800;-webkit-text-stroke:.024em #10071699;filter:drop-shadow(0 2px 2px #000) drop-shadow(0 1px 6px #050319);text-shadow:none
+}
+#stage.cinema #lyric .duo :is(#line,#next).withKana{padding-top:.49em}
+#stage.cinema #lyric .duo #next{color:white}
+.duo [data-sound]{position:relative;display:inline-block}
+.duo [data-sound]:before{
+ content:attr(data-sound);position:absolute;left:calc(var(--group)*50%);bottom:99%;transform:translateX(-50%);
+ font:650 var(--rubySize)/1.16 'Segoe UI',sans-serif;letter-spacing:0;-webkit-text-stroke:0;white-space:nowrap;
+ background:linear-gradient(to right,#ffda71 var(--lit,0%),white var(--lit,0%));background-clip:text;color:transparent
+}
+.cinema .duo #countIn{left:0;transform:none}
+.cinema .duo.swap #countIn{left:auto;right:0}
+.cinema .duo.swap:has(#countIn:not([hidden])) #nextWrap{opacity:0}
+@container(max-height:340px){
+ #stage.cinema #lyric .duo :is(#line,#next),#stage.cinema #lyric .duo #line.dense{font-size:clamp(14px,5.8cqh,20px)}
+}
+@container(max-width:500px) and (min-height:430px){
+ #stage.cinema #lyric .duo :is(#line,#next),#stage.cinema #lyric .duo #line.dense{font-size:6.1cqw}
+}
+#songParts{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+#deck #songParts button{min-width:0;padding:4px;font-size:12px;background:#7fe8db0c;color:#99ebdf}
+#deck #songParts .missing{color:#ffbd91;background:#ffae710d}
+#findWords{display:flex;align-items:center;gap:8px}
+#body #findWords input{flex:1;width:auto;min-width:0}
+#picks{max-height:30dvh;overflow:auto}
+#picks button{margin:5px 0;justify-content:start;text-align:left;white-space:normal;width:100%}
+#repair label{display:block;margin-top:16px}
+#repair input{display:block}
+#repair [hidden]{display:none}
+
+#stage #skipIntro{position:absolute;z-index:8;inset:46% max(14px,2.5cqw) auto auto;transform:translateY(-50%);padding:0 16px;min-height:42px;border:1px solid #ffffff55;background:#161025de;backdrop-filter:blur(12px);border-radius:24px;font-size:14px;font-weight:650;gap:8px;box-shadow:0 3px 18px #08051a40}
+#stage #skipIntro:hover{background:#9d185c}
+#stage #skipIntro svg{width:16px;color:#ff83b9}
+#stage #skipIntro[hidden],#stage.clean #skipIntro,#stage.access #skipIntro{display:none}
+@container (max-height:340px){#stage #skipIntro{min-height:34px;padding:0 12px;font-size:13px}}

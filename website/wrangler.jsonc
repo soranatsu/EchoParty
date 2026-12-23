@@ -1,0 +1,22 @@
+{
+  "name": "echoparty",
+  "pages_build_output_dir": "./site",
+  "compatibility_date": "2026-04-01",
+  "vars": {
+    "ROOM_ORIGIN": "https://echoparty-room-v1.tidefall-squad-57cc9b2.workers.dev"
+  },
+  "services": [
+    {
+      "binding": "WEB",
+      "service": "echoparty-web-rooms"
+    },
+    {
+      "binding": "IDENTITY",
+      "service": "echoparty-identity"
+    },
+    {
+      "binding": "CATALOG",
+      "service": "echoparty-catalog"
+    }
+  ]
+}

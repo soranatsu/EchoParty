@@ -1,0 +1,12 @@
+const fs=require('node:fs'),path=require('node:path')
+process.chdir(__dirname)
+const src=fs.readFileSync('../relay/landing.js','utf8')
+const home=src.slice(src.indexOf('<!doctype'),src.lastIndexOf('</html>')+7)
+const read=f=>fs.readFileSync(f,'utf8').replace(/^\uFEFF/,'')
+const html=home.replace("input=$('input')","input=$('form input')")
+ .replace('</style>',read('room.css')+'</style>')
+ .replace('<main>', '<div class="rooms">'+read('room.html')+'<main>').replace('</main>', '</main></div>')
+ .replace('render();if(ticket)enter()',read('room.js')+'\nrender();if(ticket)enter()')
+ .replace('function render(){','function render(){\n renderPractice()')
+fs.writeFileSync('site/index.html',html)
+

@@ -1,0 +1,115 @@
+// Both halls share the same local session and the same official WebView profile.
+const accountPost=(url,obj)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)})
+function initAccount(){
+ const btn=$('account')
+ const name=me&&!me.includes('·')?me:L('游客','訪客','ゲスト','Guest')
+ btn.innerHTML=label('circle-user-round',esc(name))
+ btn.title=btn.getAttribute('aria-label')||name
+ btn.onclick=externalGuest?()=>{modal('Bilibili','');addBiliLogin(body)}:account
+ if($('mvQuality')){
+  $('mvQuality').textContent=L('画质','畫質','画質','Quality')
+  $('mvQuality').onclick=mvOptions
+ }
+}
+function account(){
+ const login=L('账号','帳號','アカウント','Account'),guest=L('游客','訪客','ゲスト','Guest')
+ let reg=L('注册','註冊','新規登録','Register')
+ modal(login,'<p>'+esc(me||'')+'</p><input id="name" maxlength="18" placeholder="'+L('昵称','暱稱','名前','Name')+'"><input id="pass" type="password" placeholder="'+L('密码，至少 8 位','密碼，最少 8 位','パスワード 8 文字以上','Password · 8+ characters')+'"><div class="row"><button class="primary" id="signin">'+L("登录","登入","ログイン","Sign in")+'</button><button id="register">'+reg+'</button><button id="guest">'+guest+'</button></div><p>'+L('切换身份会离开当前麦位。本机保持登录 30 天。退出或切换账号后，原游客身份无法恢复。','轉身份會落咪。本機訪客身分保留 30 日。','切替時は順番を離れます。ローカルゲストは30日間有効です。','Switching leaves your queue slot. Local guest identity lasts 30 days.')+'</p>'+(me?'<button id="logout">'+L('退出登录','登出','ログアウト','Sign out')+'</button>':''))
+ addBiliLogin(body)
+ for(let mode of ['signin','register','guest'])$(mode).onclick=()=>auth(mode,$('name').value,$('pass').value)
+ if(me)$('logout').onclick=async()=>{await accountPost('/logout',{});sessionStorage.out='1';top.location.replace($('ktv')?'/watch.html':'/index.html')}
+}
+async function auth(mode,name,pass){
+ let r=await accountPost('/auth',{mode,name,pass})
+ if(!r.ok)return toast(r.status===409?L('昵称已占用','名已用','使用中の名前','Name taken'):L('请检查昵称和密码','請檢查暱稱同密碼','入力を確認してください','Check name and password'))
+ delete sessionStorage.out;top.location.replace($('ktv')?'/watch.html':'/index.html')
+}
+
+// No Bilibili credentials ever pass through the room server.
+function addBiliLogin(panel){
+ const group=document.createElement('div')
+ group.className='biliSession'
+ const login=document.createElement('button')
+ login.id='biliSignIn';login.type='button'
+ login.textContent=L('B 站登录 / 管理账号','B 站登入 / 管理帳號','Bilibili ログイン','Sign in to Bilibili')
+ const hint=document.createElement('small')
+ hint.textContent=L('两厅共用本机 B 站登录。高清档位由官方播放器提供。','兩廳共用本機登入，畫質由 B 站提供。','ログインはこの端末の両モードで共有します。','Both halls use this device’s Bilibili session. Quality depends on the official player.')
+ const web=typeof webRoom!=='undefined'
+ if(web){
+  login.textContent=L('在新标签登录 B 站 ↗','在新分頁登入 B 站 ↗','新しいタブでログイン ↗','Sign in to Bilibili in a new tab ↗')
+  hint.textContent=L('登录后关闭 B 站标签页即可回到原房间。KTV 和观影厅共用本浏览器的 B 站登录。可选清晰度由 B 站播放器提供，正式账号绑定待 B 站授权。','獨立網站，關閉分頁即可返回。尚未綁定。','別タブで開きます。アカウント連携は未対応です。','Separate site. Close the tab to return. Account linking is unavailable.')
+  hint.setAttribute('role','status')
+ }
+ login.onclick=()=>{
+  if(web){window.open('https://passport.bilibili.com/login','_blank','noopener,noreferrer');return}
+  if(top.chrome?.webview)top.chrome.webview.postMessage('echoparty-bili-login')
+  else window.open('https://passport.bilibili.com/login','_blank','noopener,noreferrer')
+ }
+ group.append(login,hint)
+ if(top.chrome?.webview){
+  const best=document.createElement('button')
+  best.type='button';best.id='preferHD'
+  const render=()=>{
+   const on=localStorage.echoQuality==='hd'
+   best.setAttribute('aria-pressed',String(on))
+   best.textContent=(on?'✓ ':'')+L('高清优先','高清優先','高画質優先','Prefer HD')
+   best.title=L('两厅共用，手动选择其他画质后改记所选档位','兩廳共用畫質選擇','両モードで画質を共有','Both halls remember your selection')
+  }
+  best.onclick=()=>{
+   const pref=localStorage.echoQuality==='hd'?'0':'hd'
+   localStorage.echoQuality=pref;render()
+   const film=$('ktv')?a?.film:t
+   if(film)setBiliQuality($('biliPlayer')||$('video'),film.bv||film.biliMV,pref)
+  }
+  render();group.append(best)
+ }
+ const watch=!!$('ktv')
+ if(watch?a?.film?.bv:t?.biliMV||t?.bv){
+  const refresh=document.createElement('button')
+  refresh.type='button';refresh.id='refreshBili'
+  refresh.textContent=L(web?'已登录，按当前进度重载播放器':'按当前进度刷新画质','按進度更新畫質','画質を再読込','Reload player here')
+  refresh.onclick=()=>{
+   if(dialog.open)dialog.close()
+   if(watch){filmOptions.close();loadFrame()}
+   else if($('video')&&t){
+    videoBridge=false;lastVideoTime=null;$('stage').classList.remove('managed')
+    $('video').src=videoURL(t,playing)
+   }
+  }
+  group.append(refresh)
+ }
+ panel.append(group)
+}
+function restoreBiliQuality(frame,bv){
+ const code=localStorage.echoQuality
+ if(code&&/^(hd|\d{1,4})$/.test(code))setBiliQuality(frame,bv,code)
+}
+function setBiliQuality(frame,bv,code){
+ if(!frame||!bv)return
+ if(typeof code==='string'&&/^(hd|\d{1,4})$/.test(code))localStorage.echoQuality=code
+ frame.contentWindow.postMessage({echo:'quality',bv,code},'https://player.bilibili.com')
+}
+function mvOptions(){
+ if(!t||!$('video'))return
+ modal(L('MV 画质 · 仅本机','MV 畫質 · 本機','MV 画質','MV quality'),'<div id="mvChoices"></div>')
+ addBiliLogin(body)
+ paintMvOptions({items:[]})
+ setBiliQuality($('video'),t.bv||t.biliMV)
+}
+function paintMvOptions(data){
+ const box=$('mvChoices')
+ if(!dialog.open||!box||!Array.isArray(data.items))return
+ box.replaceChildren()
+ const current=document.createElement('small')
+ current.textContent=data.width&&data.height?data.width+' × '+data.height:L('可在 B 站播放器内选择可用画质。','可用播放器揀畫質。','プレイヤーで選択してください。','Use the official player controls.')
+ box.append(current)
+ for(const item of data.items.slice(0,24)){
+  if(typeof item.code!=='string'||typeof item.label!=='string')continue
+  const button=document.createElement('button');button.type='button'
+  button.textContent=item.label+(item.badge?' · '+item.badge:'')
+  button.disabled=!!item.badge||item.disabled
+  button.classList.toggle('primary',item.label===data.selected)
+  button.onclick=()=>{setBiliQuality($('video'),t.bv||t.biliMV,item.code);dialog.close()}
+  box.append(button)
+ }
+}

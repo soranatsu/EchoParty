@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>EchoParty · 观影厅</title><link rel="icon" href="logo.svg"><link rel="stylesheet" href="watch.css"><link rel="stylesheet" href="watch-deck.css"><link rel="stylesheet" href="audio-devices.css"><link rel="stylesheet" href="network.css"></head>
+<body>
+<header>
+ <div class="brand"><img src="logo.svg" width="36" alt=""><span>EchoParty</span></div>
+ <nav><button id="ktv"><i data-lucide="mic-2"></i>KTV</button><span id="watchTab"></span></nav>
+ <span class="grow"></span><button type="button" id="status" aria-haspopup="dialog"></button>
+ <select id="lang" aria-label="Language"><option>简体中文</option><option>廣東話</option><option>日本語</option><option>English</option></select><button id="account"></button>
+</header>
+<main>
+ <div id="layout">
+  <section id="left">
+   <div class="roomBar"><h1 id="roomTitle"></h1><span id="code"></span><span class="grow"></span><button class="primary" id="quickPick"></button><button id="showQueue" aria-expanded="false"></button><button class="primary" id="online" hidden></button><button id="invite"></button></div>
+   <div id="screen">
+    <video id="movie" playsinline preload="auto" disablepictureinpicture></video>
+    <div id="embed"></div>
+    <div id="curtain">
+     <svg id="house" viewBox="0 0 1100 630" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+       <radialGradient id="shine" cx=".5" cy=".3" r=".72"><stop stop-color="#745080"/><stop offset=".54" stop-color="#352345"/><stop offset="1" stop-color="#0f091b"/></radialGradient>
+       <linearGradient id="fold"><stop stop-color="#32102b"/><stop offset=".28" stop-color="#692848"/><stop offset=".58" stop-color="#471531"/><stop offset="1" stop-color="#230b26"/></linearGradient>
+       <linearGradient id="chair" x2="0" y2="1"><stop stop-color="#78334f"/><stop offset=".07" stop-color="#44152b"/><stop offset=".96" stop-color="#160e1f"/></linearGradient>
+       <pattern id="rows" width="100" height="106" patternUnits="userSpaceOnUse"><path fill="url(#chair)" d="M2 106V30Q2 4 23 3Q50 0 77 3Q98 4 98 30V106Z"/><path d="M10 63H90" stroke="#a84b65" opacity=".3"/></pattern>
+       <g id="wing"><path fill="url(#fold)" d="M0 0H235Q170 176 32 354L74 630H0Z"/><path fill="url(#fold)" d="M0 0H181Q122 215 28 345L50 630H0Z"/><path fill="url(#fold)" d="M0 0H122Q87 211 15 345L24 630H0Z"/><path fill="url(#fold)" d="M0 0H59L6 328V630H0Z"/></g>
+       <linearGradient id="light" x2="0" y2="1"><stop stop-color="#fff2d3" stop-opacity=".36"/><stop offset="1" stop-color="#fff2d3" stop-opacity="0"/></linearGradient>
+      </defs>
+      <rect width="1100" height="630" fill="url(#shine)"/>
+      <path d="M280 0H330L705 475H34ZM770 0H820L1066 475H395Z" fill="url(#light)" opacity=".33"/>
+      <use href="#wing"/><use href="#wing" transform="translate(1100 0) scale(-1 1)"/>
+      <g fill="url(#rows)"><rect transform="translate(0 497) scale(.72)" width="1540" height="106" opacity=".56"/><rect transform="translate(-36 541) scale(.91)" width="1270" height="106" opacity=".85"/><rect transform="translate(-82 598) scale(1.15)" width="1030" height="106"/></g>
+     </svg>
+     <div id="intro"><i data-lucide="clapperboard"></i><h2 id="headline"></h2><p id="sub"></p><div class="actions"><button id="bili" class="primary"></button><button id="file"></button></div></div>
+    </div>
+    <div id="nowLabel" hidden><strong id="title"></strong><small id="nowSub"></small></div>
+    <div id="flying"></div><div id="watchText"></div><div id="center" hidden><button class="primary" id="startView"></button></div>
+    <div id="osd" hidden></div>
+    <div id="pictureMenu" hidden><div><button id="fitPicture"></button><button id="fillPicture"></button><output id="picturePercent"></output></div><input type="range" min="100" max="400" step="5" id="pictureRange" value="100"></div>
+    <div id="filmOptions" hidden><button id="toggleCC" hidden></button><button id="choosePart" hidden></button><button id="chooseQuality"></button></div>
+    <div id="filmSheet" hidden></div>
+    <button id="nativeDone" hidden></button>
+    <div id="bar">
+     <div class="line seekLine"><button id="prev"><i data-lucide="rewind"></i></button><time id="elapsed">00:00</time><input type="range" id="seek" step=".05" min="0" max="1" value="0"><time id="total">00:00</time><button id="next"><i data-lucide="fast-forward"></i></button></div>
+     <div class="line keys"><button id="play"></button><button id="mic"></button><button id="voiceOut" aria-label="Voice"></button>
+      <button id="danmaku"><i data-lucide="message-circle"></i></button><button id="align"><i data-lucide="refresh-cw"></i></button>
+      <span class="grow"></span><button id="sound"></button><input type="range" min="0" max="1" step=".01" id="volume" value=".75" aria-label="Volume"><button id="zoomPicture" hidden></button><button id="full"></button>
+     </div>
+    </div>
+   </div>
+   <input hidden type="file" accept="video/*,.mkv,.m4v" id="pick">
+   <div class="crowd">
+    <div class="line roll"><h2 id="peopleTitle"></h2><span id="count"></span><span class="grow"></span><div id="react"></div></div>
+    <div id="list"></div>
+   </div>
+  </section>
+  <aside>
+   <button id="shade" aria-label="Close" tabindex="-1"></button><div id="watchPanel">
+    <div class="line panelTitle"><h2 id="queueTitle"></h2><span class="grow"></span><button class="primary" id="pickVideo"></button><button id="closeQueue"></button></div>
+    <div id="watchDeck">
+     <div class="watchOps"><button id="restartWatch"></button><button id="deckPlay" class="primary"></button><button id="skipWatch"></button></div>
+     <div class="watchTools"><button id="lock"></button><button id="switch"></button></div>
+     <small id="sync" role="status"></small>
+    </div>
+    <div id="filmQueue"></div>
+   </div>
+   <h2 id="chatTitle"></h2>
+   <div id="messages" aria-live="polite"></div>
+   <form id="chat" class="line"><input id="message" maxlength="150" autocomplete="off"><button type="submit"><i data-lucide="send-horizontal"></i></button></form>
+  </aside>
+ </div>
+</main>
+<dialog><form method="dialog"><button class="close"><i data-lucide="x"></i></button></form><h2 id="heading"></h2><div id="body"></div></dialog>
+<div id="toast" role="status"></div>
+<script src="/socket.io/socket.io.js"></script><script src="hall.js"></script><script src="network.js"></script><script src="/icons.js"></script><script src="room-time.js"></script><script src="invite.js"></script><script src="audio-devices.js"></script><script src="mic-mode.js"></script><script src="relay-voice.js"></script><script src="peers.js"></script><script src="bili-media.js"></script><script src="watch-library.js"></script><script src="watch-options.js"></script><script src="watch-zoom.js"></script><script src="captions.js"></script><script src="account.js"></script><script src="watch.js"></script><script src="talk.js"></script></body></html>

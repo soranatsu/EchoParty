@@ -1,0 +1,359 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+static class Entry {
+ public static string Base=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EchoParty");
+ public static string Root,Runtime,Data;
+ public static bool Check,CheckVideo;
+ public static EventWaitHandle Wake;
+ [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool SetDllDirectory(string path);
+ [STAThread] static int Main(string[] args){
+  CheckVideo=Array.IndexOf(args,"--verify-mv")>=0;
+  Check=CheckVideo||Array.IndexOf(args,"--verify")>=0;
+  SetProcessDPIAware();
+  Application.EnableVisualStyles();
+  Application.SetCompatibleTextRenderingDefault(false);
+  bool created;
+  string key=Check?"EchoParty.Check":"EchoParty.Desktop";
+  using(Mutex one=new Mutex(true,@"Local\"+key,out created))
+  using(Wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\"+key+".Show")){
+   if(!created){Wake.Set();return 0;}
+   try{
+    Directory.CreateDirectory(Base);
+    Root=Path.Combine(Base,"app-"+Build.Id);
+    string here=AppDomain.CurrentDomain.BaseDirectory;
+    Data=Path.Combine(Base,"data");
+    // Preserve data created by older source-folder builds. Run the embedded app in all cases.
+    if(!Check&&File.Exists(Path.Combine(here,"desktop","startup.js"))&&Directory.Exists(Path.Combine(here,"data")))
+     Data=Path.Combine(here,"data");
+    if(!Directory.Exists(Root)){
+     string tmp=Root+"-"+Guid.NewGuid().ToString("N");
+     using(Stream stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("echo.zip"))
+     using(ZipArchive archive=new ZipArchive(stream,ZipArchiveMode.Read)){
+      foreach(ZipArchiveEntry e in archive.Entries){
+       string path=Path.GetFullPath(Path.Combine(tmp,e.FullName));
+       if(!path.StartsWith(tmp+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new Exception("资源路径无效");
+       Directory.CreateDirectory(Path.GetDirectoryName(path));e.ExtractToFile(path);
+      }
+     }
+     Directory.Move(tmp,Root);
+    }
+    Runtime=Path.Combine(Root,"desktop","runtime");
+    SetDllDirectory(Runtime);
+    AppDomain.CurrentDomain.AssemblyResolve+=(sender,e)=>{
+     var name=new AssemblyName(e.Name).Name;
+     if(name!="Microsoft.Web.WebView2.Core"&&name!="Microsoft.Web.WebView2.WinForms")return null;
+     return Assembly.LoadFrom(Path.Combine(Runtime,name+".dll"));
+    };
+    Run();
+    return Environment.ExitCode;
+   }catch(Exception e){Failure(e.ToString());return 1;}
+  }
+ }
+ [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+ static void Run(){Application.Run(new PartyWindow());}
+ public static void Failure(string msg){
+  Environment.ExitCode=1;
+  try{File.WriteAllText(Path.Combine(Base,"startup-error.txt"),msg);}catch{}
+  if(!Check)MessageBox.Show("无法启动回声派对。\n"+msg.Split('\n')[0]+"\n请检查 Microsoft Edge WebView2 运行环境。","EchoParty");
+ }
+}
+
+class PartyWindow:Form {
+ readonly Color night=Color.FromArgb(15,13,24);
+ WebView2 web;
+ Process server;
+ NotifyIcon tray;
+ Label loading;
+ string home,diagnostic="";
+ bool closing=false,fullScreen;
+ FormWindowState priorState;
+ Rectangle priorBounds;
+ FormBorderStyle priorStyle;
+ void SetFullScreen(bool enter){
+  if(closing||fullScreen==enter)return;
+  fullScreen=enter;
+  SuspendLayout();
+  try{
+   if(enter){
+    var display=Screen.FromControl(this).Bounds;
+    priorState=WindowState;
+    priorStyle=FormBorderStyle;
+    priorBounds=priorState==FormWindowState.Normal?Bounds:RestoreBounds;
+    WindowState=FormWindowState.Normal;
+    FormBorderStyle=FormBorderStyle.None;
+    Bounds=display;
+   }else{
+    WindowState=FormWindowState.Normal;
+    FormBorderStyle=priorStyle;
+    if(priorBounds.Width>0&&priorBounds.Height>0)Bounds=priorBounds;
+    WindowState=priorState;
+   }
+  }finally{ResumeLayout(true);}
+ }
+ async Task CheckFullScreen(CoreWebView2 core,string element){
+  var beforeState=WindowState;
+  var bounds=Bounds;
+  var normal=RestoreBounds;
+  await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate","{\"expression\":\"document.getElementById('full').click()\",\"userGesture\":true}");
+  for(int i=0;i<30&&!fullScreen;i++)await Task.Delay(80);
+  if(!fullScreen||FormBorderStyle!=FormBorderStyle.None)throw new Exception("无法进入全屏 "+element);
+  await core.ExecuteScriptAsync("document.getElementById('full').click()");
+  for(int i=0;i<30&&fullScreen;i++)await Task.Delay(80);
+  await Task.Delay(200);
+  if(fullScreen||WindowState!=beforeState||Bounds!=bounds||FormBorderStyle!=FormBorderStyle.Sizable||(beforeState==FormWindowState.Maximized&&RestoreBounds!=normal))
+   throw new Exception("全屏还原失败 "+element+" "+beforeState+" "+bounds+" -> "+WindowState+" "+Bounds+" restore "+normal+" -> "+RestoreBounds);
+ }
+ readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
+ public PartyWindow(){
+  Text="EchoParty  ·  回声派对";BackColor=night;
+  Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+  StartPosition=FormStartPosition.CenterScreen;
+  Rectangle area=Screen.PrimaryScreen.WorkingArea;
+  Size=new Size(Math.Min(1500,(int)(area.Width*.94)),Math.Min(980,(int)(area.Height*.94)));
+  MinimumSize=new Size(660,550);
+  loading=new Label{Dock=DockStyle.Fill,Text="EchoParty\n正在进入点歌厅…",Font=new Font("Microsoft YaHei UI",19,FontStyle.Bold),TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.FromArgb(255,115,172)};
+  Controls.Add(loading);
+  if(Entry.Check){ShowInTaskbar=false;Opacity=0;}
+  else{
+   var menu=new ContextMenuStrip();
+   menu.Items.Add("打开回声派对",null,(o,e)=>Restore());
+   menu.Items.Add("用浏览器打开",null,(o,e)=>{if(home!=null)Process.Start(home);});
+   menu.Items.Add("退出 EchoParty",null,(o,e)=>Close());
+   tray=new NotifyIcon{Icon=Icon,Text="EchoParty · 回声派对",Visible=true,ContextMenuStrip=menu};
+   tray.DoubleClick+=(o,e)=>Restore();
+  }
+  timer.Interval=250;
+  timer.Tick+=(o,e)=>{if(Entry.Wake.WaitOne(0))Restore();};
+  timer.Start();
+  Shown+=Start;
+  FormClosing+=(o,e)=>{
+   closing=true;timer.Stop();
+   if(web!=null)web.Dispose();
+   if(tray!=null){tray.Visible=false;tray.Dispose();}
+   if(server!=null){
+    try{if(!server.HasExited){server.StandardInput.WriteLine("STOP");server.StandardInput.Close();server.WaitForExit(1800);}}catch{}
+    server.Dispose();
+   }
+  };
+ }
+ Form biliWindow;
+ async void OpenBiliAccount(CoreWebView2Environment env){
+  if(closing)return;
+  if(biliWindow!=null&&!biliWindow.IsDisposed){biliWindow.Activate();return;}
+  var panel=biliWindow=new Form{Text="Bilibili  ·  passport.bilibili.com",StartPosition=FormStartPosition.CenterParent,Size=new Size(1000,720),MinimumSize=new Size(480,420),BackColor=night};
+  var view=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=night};
+  var toolbar=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=48,Padding=new Padding(8,6,8,0),BackColor=night};
+  var back=new Button{Text="返回当前房间",AutoSize=true,Height=32};
+  back.Click+=(o,e)=>panel.Close();
+  toolbar.Controls.Add(back);
+  panel.Controls.Add(view);
+  panel.Controls.Add(toolbar);
+  panel.FormClosed+=(o,e)=>{biliWindow=null;if(!closing)Activate();};
+  if(Entry.Check){panel.ShowInTaskbar=false;panel.Opacity=0;}
+  panel.Show(this);
+  try{
+   await view.EnsureCoreWebView2Async(env);
+   if(panel.IsDisposed||closing)return;
+   var page=view.CoreWebView2;
+   page.Settings.AreDevToolsEnabled=false;
+   page.Settings.IsPasswordAutosaveEnabled=false;
+   page.PermissionRequested+=(o,e)=>{e.State=CoreWebView2PermissionState.Deny;};
+   page.NewWindowRequested+=(o,e)=>{e.Handled=true;};
+   page.NavigationStarting+=(o,e)=>{
+    Uri u;
+    if(!Uri.TryCreate(e.Uri,UriKind.Absolute,out u)||u.Scheme!="https"||!(u.Host=="bilibili.com"||u.Host.EndsWith(".bilibili.com",StringComparison.OrdinalIgnoreCase))){e.Cancel=true;return;}
+    panel.Text="Bilibili  ·  "+u.Host+"  ·  登录后关闭此窗口，按当前进度刷新画质";
+   };
+   if(Entry.Check)page.NavigationCompleted+=(o,e)=>{if(e.IsSuccess)panel.Tag="ready";};
+   page.Navigate("https://passport.bilibili.com/login");
+  }catch(Exception){
+   if(!panel.IsDisposed)panel.Text="Bilibili 登录页未能打开，请关闭重试";
+  }
+ }
+ void Restore(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;BringToFront();Activate();}
+ async void Start(object sender,EventArgs args){
+  try{
+   var ready=new TaskCompletionSource<string>();
+   var start=new ProcessStartInfo(Path.Combine(Entry.Runtime,"node.exe"),"launch.js --desktop"){
+    WorkingDirectory=Entry.Root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardInput=true,RedirectStandardError=true
+   };
+   start.EnvironmentVariables.Remove("NODE_OPTIONS");
+   start.EnvironmentVariables.Remove("LIVE_CHECK");
+   start.EnvironmentVariables.Remove("TESTING");
+   start.EnvironmentVariables["PORT"]="3786";start.EnvironmentVariables["TLS_PORT"]="3787";
+   if(Entry.Check){start.EnvironmentVariables["TESTING"]="1";start.EnvironmentVariables["PORT"]="15886";start.EnvironmentVariables["TLS_PORT"]="15887";}
+   else start.EnvironmentVariables["ECHO_DATA"]=Entry.Data;
+   server=new Process{StartInfo=start,EnableRaisingEvents=true};
+   server.OutputDataReceived+=(o,e)=>{if(e.Data!=null&&e.Data.StartsWith("READY "))ready.TrySetResult(e.Data);};
+   server.ErrorDataReceived+=(o,e)=>{if(e.Data!=null)diagnostic+=e.Data+"\n";};
+   server.Exited+=(o,e)=>{if(!closing)ready.TrySetException(new Exception("本机服务未能启动 "+diagnostic));};
+   server.Start();server.BeginOutputReadLine();server.BeginErrorReadLine();
+   if(await Task.WhenAny(ready.Task,Task.Delay(20000))!=ready.Task)throw new Exception("本机服务启动超时");
+   var line=await ready.Task;
+   if(closing)return;
+   home="http://127.0.0.1:"+int.Parse(line.Split(' ')[1])+"/";
+   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Entry.Base,Entry.Check?"VerifyView":"WebView"));
+   if(closing)return;
+   web=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=night};
+   Controls.Add(web);
+   await web.EnsureCoreWebView2Async(env);
+   var core=web.CoreWebView2;
+   core.Settings.IsStatusBarEnabled=false;core.Settings.AreDevToolsEnabled=false;
+   core.Settings.IsZoomControlEnabled=true;
+   var bridge=File.ReadAllText(Path.Combine(Entry.Root,"desktop","frame-clock.js")).Replace("__HOST__",home.TrimEnd('/'));
+   await core.AddScriptToExecuteOnDocumentCreatedAsync(bridge);
+   core.WebMessageReceived+=(o,e)=>{
+    if(!e.Source.StartsWith(home,StringComparison.OrdinalIgnoreCase))return;
+    if(e.WebMessageAsJson=="\"echoparty-bili-login\"")OpenBiliAccount(env);
+   };
+   core.NewWindowRequested+=(o,e)=>{e.Handled=true;Uri u;if(Uri.TryCreate(e.Uri,UriKind.Absolute,out u)&&u.Scheme=="https")Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});};
+   core.NavigationStarting+=(o,e)=>{if(!e.Uri.StartsWith(home,StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
+   core.ContainsFullScreenElementChanged+=(o,e)=>SetFullScreen(core.ContainsFullScreenElement);
+   var loaded=new TaskCompletionSource<bool>();
+   core.NavigationCompleted+=(o,e)=>loaded.TrySetResult(e.IsSuccess);
+   core.Navigate(home);
+   if(await Task.WhenAny(loaded.Task,Task.Delay(18000))!=loaded.Task||!await loaded.Task)throw new Exception("本机页面加载失败");
+   web.BringToFront();loading.Visible=false;web.Focus();
+   if(Entry.Check){
+    string result="";
+    for(int i=0;i<90;i++){
+     await Task.Delay(180);
+     result=await core.ExecuteScriptAsync("Boolean(document.querySelector('#online:not([hidden])') && document.querySelector('#queue .row') && document.querySelector('#line').textContent && document.querySelector('#buffer').textContent==='✓')");
+     if(result=="true")break;
+    }
+    if(result!="true")throw new Exception("练习曲和房间初始化未完成");
+    ClientSize=new Size(740,540);
+    await Task.Delay(400);
+    var compact=await core.ExecuteScriptAsync("Boolean(document.querySelector('#controls').getBoundingClientRect().bottom<=innerHeight&&document.querySelector('#quickAdd').offsetWidth>0)");
+    if(compact!="true")throw new Exception("小窗口布局异常");
+    await CheckFullScreen(core,"stage");
+    await core.ExecuteScriptAsync("document.querySelector('#quickAdd').click();document.querySelector('#demo').click()");
+    await Task.Delay(900);
+    if(await core.ExecuteScriptAsync("document.querySelectorAll('#queue .row').length")!="2")throw new Exception("游客点歌失败");
+    WindowState=FormWindowState.Maximized;
+    await Task.Delay(500);
+    if(await core.ExecuteScriptAsync("document.documentElement.scrollWidth<=innerWidth+1 && document.querySelector('#controls').getBoundingClientRect().bottom<=innerHeight")!="true")throw new Exception("最大化布局异常");
+    await CheckFullScreen(core,"stage");
+    line+=" KTV fullscreen normal/maximized OK";
+    if(await core.ExecuteScriptAsync("Boolean($('stage').classList.contains('albumMode') && parseFloat(getComputedStyle($('line')).fontSize)>parseFloat(getComputedStyle($('next')).fontSize))")!="true")throw new Exception("当前歌词字号异常");
+    if(await core.ExecuteScriptAsync("(()=>{$('keyDown').click(); const ok=guideKey()===-1 && appliedKey===0 && requestedKey===0; $('keyReset').click(); return ok && guideKey()===0})()")!="true")throw new Exception("个人演唱标准校验失败");
+    line+=" album lyric + personal guide OK";
+    if(Entry.CheckVideo){
+     WindowState=FormWindowState.Normal;
+     ClientSize=new Size(1380,832);
+     await Task.Delay(400);
+     await core.ExecuteScriptAsync("music.volume=0; control('film','BV1sbUYBpEGd')");
+     await Task.Delay(900);
+     await core.ExecuteScriptAsync("control('play')");
+     for(int i=0;i<100;i++){
+      await Task.Delay(180);
+      result=await core.ExecuteScriptAsync("Boolean(videoBridge && lastVideoTime?.rate && lastVideoTime.seconds>1 && $('video').clientHeight>=$('stage').clientHeight-2 && $('video').clientWidth>=$('stage').clientWidth-2 && $('transport').contains($('skip')))");
+      if(result=="true")break;
+     }
+     if(result!="true")throw new Exception("内嵌 MV 未就绪 "+await core.ExecuteScriptAsync("JSON.stringify([videoBridge,lastVideoTime,$('video')?.clientHeight,$('stage').clientHeight])"));
+     await core.ExecuteScriptAsync("seekTo(22)");
+     await Task.Delay(3200);
+     if(await core.ExecuteScriptAsync("Boolean(lastVideoTime?.seconds>21&&Math.abs(mediaClock()-lastVideoTime.seconds)<.7)")!="true")throw new Exception("MV 拖动后时间校验失败");
+     using(var png=File.Create(Path.Combine(Entry.Base,"verify-video.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
+     line+=" visible MV, seek OK";
+     if(await core.ExecuteScriptAsync("Boolean($('mvQuality').offsetWidth && ($('mvQuality').click(),$('biliSignIn') && $('refreshBili')))")!="true")throw new Exception("MV 画质菜单未加载");
+     await core.ExecuteScriptAsync("dialog.close()");
+    }
+    if(await core.ExecuteScriptAsync("Boolean($('stagePlay').offsetWidth && $('mic').offsetHeight>=40 && $('keyValue') && $('autoKey') && typeof techniqueReview==='function' && $('skipIntro') && $('sungList') && typeof voiceRelay.send==='function' && typeof cloudProfile==='function')")!="true")throw new Exception("舞台控制栏验证失败");
+    await core.ExecuteScriptAsync("settings()");
+    await Task.Delay(300);
+    if(await core.ExecuteScriptAsync("Boolean($('devices') && $('outputs') && $('scanDevices') && $('tapDelay') && $('voiceDelay') && navigator.mediaDevices.enumerateDevices)")!="true")throw new Exception("音频设备面板初始化失败");
+    line+=" device selectors + timing panel OK";
+    if(await core.ExecuteScriptAsync("typeof AudioContext.prototype.setSinkId==='function' && typeof music.setSinkId==='function'")=="true")line+=" output API OK";
+    await core.ExecuteScriptAsync("dialog.close();window.checkRoom=[s.id,a.code];$('status').click()");
+    await Task.Delay(300);
+    if(await core.ExecuteScriptAsync("Boolean($('networkReadings')?.querySelector('.linkUser'))")!="true")throw new Exception("联机自检未显示");
+    await core.ExecuteScriptAsync("dialog.close();$('toWatch').click()");
+    for(int i=0;i<55;i++){
+     await Task.Delay(150);
+     result=await core.ExecuteScriptAsync("Boolean($('hallView')?.contentDocument?.querySelector('#bili')?.offsetWidth && hall.shared.latest.mode==='watch' && hall.shared.latest.code===checkRoom[1] && s.id===checkRoom[0])");
+     if(result=="true")break;
+    }
+    if(result!="true")throw new Exception("未能同房切换到观影厅");
+    await core.ExecuteScriptAsync("$('hallView').contentDocument.querySelector('#ktv').click()");
+    for(int i=0;i<45;i++){
+     await Task.Delay(150);
+     result=await core.ExecuteScriptAsync("Boolean(hall.active() && $('hallView').hidden && $('stage').offsetWidth && s.id===checkRoom[0] && a.code===checkRoom[1] && a.queue.length>=2)");
+     if(result=="true")break;
+    }
+    if(result!="true")throw new Exception("未能切回原有 KTV 房间");
+    line+=" diagnostics + same-room switch OK";
+    core.Navigate(home+"watch.html");
+    for(int i=0;i<75;i++){
+     await Task.Delay(180);
+     result=await core.ExecuteScriptAsync("Boolean(location.pathname==='/watch.html' && document.querySelector('#online:not([hidden])') && document.querySelector('#bili')?.offsetWidth>0 && document.querySelector('#mic')?.offsetWidth>=40)");
+     if(result=="true")break;
+    }
+    if(result!="true")throw new Exception("观影厅初始化失败");
+    if(await core.ExecuteScriptAsync("Boolean($('watchPanel') && $('pickVideo') && $('deckPlay') && $('filmQueue'))")!="true")throw new Exception("放映控制区未加载");
+    await CheckFullScreen(core,"screen");
+    line+=" cinema fullscreen OK";
+    if(Entry.CheckVideo){
+     await core.ExecuteScriptAsync("openBili();$('bv').value='春日影';$('bvForm').requestSubmit()");
+     for(int i=0;i<55;i++){
+      await Task.Delay(180);
+      result=await core.ExecuteScriptAsync("Boolean(document.querySelector('.filmResult .videoDate')?.textContent.includes('-') && document.querySelector('.filmResult .metrics') && document.querySelector('.filmResult img')?.naturalWidth>0)");
+      if(result=="true")break;
+     }
+     if(result!="true")throw new Exception("关键词搜索未返回完整结果");
+     line+=" keyword and covers OK";
+     await core.ExecuteScriptAsync("dialog.close()");
+     await core.ExecuteScriptAsync("movie.volume=0;movie.muted=true;sendFilm({kind:'bili',bv:'BV1sbUYBpEGd',title:'MV',duration:258})");
+     await Task.Delay(850);
+     await core.ExecuteScriptAsync("controls('play')");
+     for(int i=0;i<90;i++){
+      await Task.Delay(180);
+      result=await core.ExecuteScriptAsync("Boolean(bridge?.running && bridge.seconds>0)");
+      if(result=="true")break;
+     }
+     if(result!="true")throw new Exception("观影厅未开始播放");
+     await core.ExecuteScriptAsync("controls('seek',41)");
+     for(int i=0;i<40;i++){
+      await Task.Delay(180);
+      result=await core.ExecuteScriptAsync("Boolean(bridge?.running && bridge.seconds>=41 && bridge.seconds<51)");
+      if(result=="true")break;
+     }
+     if(result!="true")throw new Exception("观影厅拖动失败");
+     await core.ExecuteScriptAsync("togglePlay()");
+     await Task.Delay(650);
+     if(await core.ExecuteScriptAsync("Boolean(!playing && bridge?.paused && Math.abs(bridge.seconds-pos())<.5)")!="true")throw new Exception("观影厅暂停失败");
+     line+=" video play/seek/pause OK";
+     await core.ExecuteScriptAsync("$('chooseQuality').click()");
+     for(int i=0;i<25;i++){
+      await Task.Delay(180);
+      result=await core.ExecuteScriptAsync("Boolean(document.querySelector('#filmSheet .qualityList button') && bridge?.width && !playing)");
+      if(result=="true")break;
+     }
+     if(result=="true")line+=" quality menu OK";
+     else if(await core.ExecuteScriptAsync("Boolean(document.querySelector('#filmSheet .nativeToggle') && !playing)")=="true")line+=" native quality controls OK";
+     else throw new Exception("画质菜单校验失败");
+     await core.ExecuteScriptAsync("filmOptions.close();$('account').click();$('biliSignIn').click()");
+     for(int i=0;i<55&&(biliWindow==null||biliWindow.Tag==null);i++)await Task.Delay(175);
+     if(biliWindow==null||biliWindow.Tag==null)throw new Exception("官方登录页未就绪");
+     biliWindow.Close();
+     line+=" official Bilibili login window OK";
+    }
+    File.WriteAllText(Path.Combine(Entry.Base,"verify.txt"),Build.Id+" "+line+" WebView2 ready, compact layout, guest queue, maximized OK");
+    Close();
+   }
+  }catch(Exception e){if(!closing){Entry.Failure(e.ToString());Close();}}
+ }
+}
+
