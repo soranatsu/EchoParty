@@ -55,7 +55,7 @@
 .duo [data-sound]:before{
  content:attr(data-sound);position:absolute;left:calc(var(--group)*50%);bottom:99%;transform:translateX(-50%);
  font:650 var(--rubySize)/1.16 'Segoe UI',sans-serif;letter-spacing:0;-webkit-text-stroke:0;white-space:nowrap;
- background:linear-gradient(to right,#ffda71 var(--lit,0%),white var(--lit,0%));background-clip:text;color:transparent
+ background:linear-gradient(to right,var(--lyric-ink,#54baff) var(--lit,0%),white var(--lit,0%));background-clip:text;color:transparent
 }
 .cinema .duo #countIn{left:0;transform:none}
 .cinema .duo.swap #countIn{left:auto;right:0}
@@ -82,3 +82,16 @@
 #stage #skipIntro svg{width:16px;color:#ff83b9}
 #stage #skipIntro[hidden],#stage.clean #skipIntro,#stage.access #skipIntro{display:none}
 @container (max-height:340px){#stage #skipIntro{min-height:34px;padding:0 12px;font-size:13px}}
+
+#lyricPalette{padding:12px 14px;margin:8px 0 16px;background:#100e1c;border:1px solid #ffffff18;border-radius:14px}
+#lyricPalette>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:14px}
+#lyricPalette span{color:white;font-size:17px;font-weight:750;text-shadow:0 1px 3px black}
+#lyricPalette b{color:var(--lyric-ink)}
+#lyricPalette [role=group]{margin-top:10px;justify-content:flex-start}
+#body #lyricPalette button{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;min-height:0;padding:0;background:var(--ink);border:4px solid #100e1c;color:#111424}
+#lyricPalette button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
+#lyricPalette button[aria-pressed=true]:after{content:'✓';font-weight:900}
+#body #lyricPalette label{display:flex;align-items:center;gap:6px;cursor:pointer;margin:0 0 0 auto;background:#ffffff10;border-radius:10px;padding:5px 9px}
+#body #lyricPalette input{width:25px;height:25px;cursor:pointer;padding:0;border:0;background:none;margin:0}
+#lyricPalette input::-webkit-color-swatch-wrapper{padding:1px}
+#lyricPalette input::-webkit-color-swatch{border:1px solid #fff5;border-radius:6px}

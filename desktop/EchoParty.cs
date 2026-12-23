@@ -202,7 +202,8 @@ class PartyWindow:Form {
   }
  }
  Form biliWindow;
- async void OpenBiliAccount(CoreWebView2Environment env){
+ int signIns;
+ async void OpenBiliAccount(CoreWebView2Environment env,bool manage=false){
   if(closing)return;
   if(biliWindow!=null&&!biliWindow.IsDisposed){biliWindow.Activate();return;}
   var panel=biliWindow=new Form{Text="Bilibili  ·  passport.bilibili.com",StartPosition=FormStartPosition.CenterParent,Size=new Size(1000,720),MinimumSize=new Size(480,420),BackColor=night};
@@ -229,33 +230,36 @@ class PartyWindow:Form {
     if(!Uri.TryCreate(e.Uri,UriKind.Absolute,out u)||u.Scheme!="https"||!(u.Host=="bilibili.com"||u.Host.EndsWith(".bilibili.com",StringComparison.OrdinalIgnoreCase))){e.Cancel=true;return;}
     panel.Text="Bilibili  ·  "+u.Host+"  ·  登录后关闭此窗口，按当前进度刷新画质";
    };
-   // Remember only the platform's own WebView session. A first successful
-   // sign-in can close automatically. Existing sessions stay open for management.
-   bool sawGuest=false;
-   page.WebMessageReceived+=(o,e)=>{
-    Uri src;
-    if(panel.IsDisposed||!Uri.TryCreate(e.Source,UriKind.Absolute,out src)||src.Scheme!="https"||
-       (src.Host!="passport.bilibili.com"&&src.Host!="www.bilibili.com"))return;
-    if(e.WebMessageAsJson=="\"echo-guest\"")sawGuest=true;
-    if(e.WebMessageAsJson!="\"echo-ready\"")return;
-    panel.Text="Bilibili  ·  本机已登录  ·  KTV 和观影厅共用";
-    if(sawGuest)panel.BeginInvoke(new Action(()=>{if(!panel.IsDisposed)panel.Close();}));
-   };
-   await page.AddScriptToExecuteOnDocumentCreatedAsync(@"if(window===top&&['https://passport.bilibili.com','https://www.bilibili.com'].includes(location.origin)){
-    let checks=0;
-    async function echoLoginCheck(){
+   if(!manage){
+    // Check only the signed-in boolean, in the same WebView profile used by playback.
+    var probe=new WebView2{Visible=false,Width=1,Height=1};
+    panel.Controls.Add(probe);
+    await probe.EnsureCoreWebView2Async(env);
+    if(panel.IsDisposed)return;
+    var status=probe.CoreWebView2;
+    var timer=new System.Windows.Forms.Timer{Interval=2800};
+    panel.FormClosed+=(o,e)=>timer.Dispose();
+    const string nav="https://api.bilibili.com/x/web-interface/nav";
+    status.NavigationStarting+=(o,e)=>{if(e.Uri!=nav)e.Cancel=true;};
+    status.NewWindowRequested+=(o,e)=>{e.Handled=true;};
+    timer.Tick+=(o,e)=>{timer.Stop();if(!panel.IsDisposed)status.Navigate(nav);};
+    status.NavigationCompleted+=async(o,e)=>{
+     if(panel.IsDisposed)return;
      try{
-      const response=await fetch('https://api.bilibili.com/x/web-interface/nav',{credentials:'include',signal:AbortSignal.timeout(5000)});
-      const result=await response.json();
-      if(result.code===0&&result.data?.isLogin===true){chrome.webview.postMessage('echo-ready');return}
-      if(result.code===-101||result.data?.isLogin===false)chrome.webview.postMessage('echo-guest')
+      if(e.IsSuccess&&status.Source==nav&&await status.ExecuteScriptAsync("(()=>{try{return JSON.parse(document.body.innerText).data?.isLogin===true}catch{return false}})()")=="true"){
+       if(panel.IsDisposed)return;
+       signIns++;
+       panel.Close();
+       if(!closing)web.CoreWebView2.PostWebMessageAsString("echo-bili-ready");
+       return;
+      }
      }catch{}
-     if(++checks<90)setTimeout(echoLoginCheck,2500)
-    }
-    echoLoginCheck()
-   }");
+     if(!panel.IsDisposed)timer.Start();
+    };
+    status.Navigate(nav);
+   }
    if(Entry.Check)page.NavigationCompleted+=(o,e)=>{if(e.IsSuccess)panel.Tag="ready";};
-   page.Navigate("https://passport.bilibili.com/login");
+   page.Navigate(manage?"https://www.bilibili.com/":"https://passport.bilibili.com/login");
   }catch(Exception){
    if(!panel.IsDisposed)panel.Text="Bilibili 登录页未能打开，请关闭重试";
   }
@@ -286,7 +290,7 @@ class PartyWindow:Form {
    var line=await ready.Task;
    if(closing)return;
    home="http://127.0.0.1:"+int.Parse(line.Split(' ')[1])+"/";
-   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Entry.Base,Entry.Check&&!Entry.CheckHD?"VerifyView":"WebView"));
+   var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Entry.Base,Entry.Check&&!Entry.CheckHD?(Entry.CheckVideo?"VerifyGuest-"+Build.Id:"VerifyView"):"WebView"));
    if(closing)return;
    web=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=night};
    Controls.Add(web);
@@ -299,6 +303,7 @@ class PartyWindow:Form {
    core.WebMessageReceived+=(o,e)=>{
     if(!e.Source.StartsWith(home,StringComparison.OrdinalIgnoreCase))return;
     if(e.WebMessageAsJson=="\"echoparty-bili-login\"")OpenBiliAccount(env);
+    if(e.WebMessageAsJson=="\"echoparty-bili-manage\"")OpenBiliAccount(env,true);
    };
    core.NewWindowRequested+=(o,e)=>{
     e.Handled=true;
@@ -322,7 +327,7 @@ class PartyWindow:Form {
    core.NavigationCompleted+=(o,e)=>loaded.TrySetResult(e.IsSuccess);
    if(Entry.Check)await core.AddScriptToExecuteOnDocumentCreatedAsync(
     "if(window===top&&location.origin==='"+home.TrimEnd('/')+"')window.addEventListener('load',()=>setTimeout(()=>window.open('https://www.bilibili.com/','_blank'),0),{once:true})");
-   if(Entry.CheckHD)await core.AddScriptToExecuteOnDocumentCreatedAsync("if(window===top)"+Probe);
+   if(Entry.CheckVideo)await core.AddScriptToExecuteOnDocumentCreatedAsync("if(window===top)"+Probe);
    core.Navigate(home);
    if(await Task.WhenAny(loaded.Task,Task.Delay(18000))!=loaded.Task||!await loaded.Task)throw new Exception("本机页面加载失败");
    web.BringToFront();loading.Visible=false;web.Focus();
@@ -402,6 +407,10 @@ class PartyWindow:Form {
      if(await core.ExecuteScriptAsync("Boolean(lastVideoTime?.seconds>21&&Math.abs(mediaClock()-lastVideoTime.seconds)<.7)")!="true")throw new Exception("MV 拖动后时间校验失败");
      using(var png=File.Create(Path.Combine(Entry.Base,"verify-video.png")))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
      line+=" visible MV, seek OK";
+     if(!Entry.CheckHD){
+      if(await core.ExecuteScriptAsync("Boolean(window.echoProbe&&!echoProbe[0]&&echoProbe[1]&&echoProbe[9]>0)")!="true")throw new Exception("Guest KTV decode failed");
+      line+=" Guest KTV "+await core.ExecuteScriptAsync("echoProbe.slice(0,4)");
+     }
      if(Entry.CheckHD){await core.ExecuteScriptAsync("control('pause',mediaClock())");line+=" KTV "+await core.ExecuteScriptAsync("window.echoProbe")+await CheckSync(env,core,bridge,false);}
      if(await core.ExecuteScriptAsync("Boolean($('mvQuality').offsetWidth && ($('mvQuality').click(),$('biliSignIn') && $('refreshBili')))")!="true")throw new Exception("MV 画质菜单未加载");
      await core.ExecuteScriptAsync("dialog.close()");
@@ -470,6 +479,10 @@ class PartyWindow:Form {
      await Task.Delay(650);
      if(await core.ExecuteScriptAsync("Boolean(!playing && bridge?.paused && Math.abs(bridge.seconds-pos())<.5)")!="true")throw new Exception("观影厅暂停失败");
      line+=" video play/seek/pause OK";
+     if(!Entry.CheckHD){
+      if(await core.ExecuteScriptAsync("Boolean(window.echoProbe&&!echoProbe[0]&&echoProbe[1]&&echoProbe[9]>0)")!="true")throw new Exception("Guest cinema decode failed");
+      line+=" Guest Watch "+await core.ExecuteScriptAsync("echoProbe.slice(0,4)");
+     }
      if(Entry.CheckHD)line+=" Watch "+await core.ExecuteScriptAsync("window.echoProbe")+await CheckSync(env,core,bridge,true);
      await core.ExecuteScriptAsync("$('chooseQuality').click()");
      for(int i=0;i<25;i++){
@@ -480,7 +493,13 @@ class PartyWindow:Form {
      if(result=="true")line+=" quality menu OK";
      else if(await core.ExecuteScriptAsync("Boolean(document.querySelector('#filmSheet .nativeToggle') && !playing)")=="true")line+=" native quality controls OK";
      else throw new Exception("画质菜单校验失败");
-     if(!Entry.CheckHD){
+     if(Entry.CheckHD){
+      var roomBefore=await core.ExecuteScriptAsync("JSON.stringify([a.code,a.film.uid])");
+      await core.ExecuteScriptAsync("filmOptions.close();$('account').click();$('biliSignIn').click()");
+      for(int i=0;i<100&&signIns==0;i++)await Task.Delay(160);
+      if(signIns==0||biliWindow!=null||roomBefore!=await core.ExecuteScriptAsync("JSON.stringify([a.code,a.film.uid])"))throw new Exception("Bili return failed");
+      line+=" signed-in return to same room OK";
+     }else{
      await core.ExecuteScriptAsync("filmOptions.close();$('account').click();$('biliSignIn').click()");
      for(int i=0;i<55&&(biliWindow==null||biliWindow.Tag==null);i++)await Task.Delay(175);
      if(biliWindow==null||biliWindow.Tag==null)throw new Exception("官方登录页未就绪");

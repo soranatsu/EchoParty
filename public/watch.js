@@ -118,6 +118,7 @@ function loadFrame(){
  const url=new URL(biliPlayerURL())
  url.search=new URLSearchParams({bvid:film.bv,p:film.part||1,autoplay:+playing,muted:+movie.muted,danmaku:+biliFly,t:pos().toFixed(2)})
  const frame=document.createElement('iframe');frame.id='biliPlayer';restrictBiliFrame(frame);frame.allow='autoplay; fullscreen';frame.title=film.title;frame.src=url.href+biliDeviceOptions()
+ checkVideoStartup(frame)
  $('embed').replaceChildren(frame)
 }
 function sendFrame(jump,rate=1){

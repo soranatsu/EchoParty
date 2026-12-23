@@ -50,7 +50,7 @@ function videoSurface(){
  if(data.width>0&&data.height>0&&stage.style.getPropertyValue('--aspect')!==String(data.width/data.height))stage.style.setProperty('--aspect',data.width/data.height)
  if(!videoBridge){
  if(t.bv&&can()&&data.duration>0&&Math.abs(t.duration-data.duration)>.5)control('length',data.duration)
- videoBridge=true;$('stage').classList.add('managed')
+ videoBridge=true;$('stage').classList.add('managed');stageNextVideo()
  if(pendingSong===t.uid){pendingSong=null;if(!playing&&can())control('play')}
  restoreBiliQuality($('video'),data.bv)
  driveVideo(t.bv?(mine()||!playing?base:roomClock()):mediaClock(),true)

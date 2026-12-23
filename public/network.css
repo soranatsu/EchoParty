@@ -61,10 +61,12 @@ header button#status:hover{background:#71f1dd22}
 
 .biliSession{display:flex;flex-wrap:wrap;align-items:center;gap:9px;border-top:1px solid #ffffff1a;padding-top:13px;margin-top:7px}
 .biliSession small{flex:1 0 100%;font-size:13px;line-height:1.6;color:#cec5dc}
-.biliSession #preferHD[aria-pressed=true]{background:#38e9c324;color:#89ffe4}
+.biliSession #preferHD{width:auto;max-width:100%;padding:8px;border-radius:10px;background:#242038;color:#89eaff;border:1px solid #ffffff24}
 .biliSession #biliSignIn{background:#42c5ff22;color:#8dddff}
 #mvChoices{display:flex;gap:8px;flex-wrap:wrap}
 #mvChoices small{width:100%}
 #account span{max-width:12ch;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 @media(max-width:875px){header #account span{display:none}header #account{flex:none;padding:8px}}
 @media(max-width:400px){header:has(#ktv) #lang{max-width:69px}header:has(#ktv) .brand{display:none}#meta:has(#mvQuality:not([hidden])) #source{display:none}}
+
+#body .biliSession small,#filmSheet .biliSession small{white-space:normal;overflow:visible;line-height:1.6;max-height:none}

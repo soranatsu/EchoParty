@@ -32,16 +32,51 @@ function restrictBiliFrame(frame){
 function biliPlayerURL(){
  return top.chrome?.webview&&localStorage.echoOfficial!=='1'&&localStorage.biliFly!=='on'?location.origin+'/echo-player':'https://player.bilibili.com/player.html'
 }
+function checkVideoStartup(frame){
+ // On rapid queue changes WebView may finish navigation without running the frame bridge.
+ if(playerOrigin(frame)!==location.origin)return
+ let attempts=0
+ frame.addEventListener('load',()=>{
+  const doc=frame.contentDocument
+  if(!doc||doc.location.pathname!=='/echo-player')return
+  setTimeout(()=>{
+   if(!frame.isConnected||frame.contentDocument!==doc||doc.documentElement.dataset.cacheStarted)return
+   if(++attempts<=2){frame.contentWindow.location.reload();return}
+   const hint=doc.querySelector('small'),button=doc.querySelector('button')
+   if(!button||!hint)return
+   hint.textContent=L('未能启动缓存，请重试','無法啟動快取','再試行してください','Unable to start. Retry.')
+   button.hidden=false;button.onclick=()=>{attempts=0;frame.contentWindow.location.reload()}
+  },450)
+ })
+}
 function playerOrigin(frame){
  return frame?.src.startsWith(location.origin+'/echo-player?')?location.origin:'https://player.bilibili.com'
 }
+function qualityKey(){return $('ktv')?'echoWatchQuality':'echoKtvQuality'}
+function defaultQuality(){
+ const code=localStorage[qualityKey()]
+ return /^(hd|127|120|116|112|80|64|32|16)$/.test(code)?code:$('ktv')?'hd':'80'
+}
 function biliDeviceOptions(){
  if(!top.chrome?.webview)return ''
- return '&echoQuality='+encodeURIComponent(localStorage.echoQuality||'0')+'&official='+Number(localStorage.echoOfficial==='1')
+ return '&echoQuality='+encodeURIComponent(defaultQuality())+'&official='+Number(localStorage.echoOfficial==='1')
 }
 function playbackLabel(info){
  if(!info?.direct)return ''
- return (info.signedIn?L('本机已登录','本機已登入','ログイン済み','Signed in'):L('游客','訪客','ゲスト','Guest'))+' · DASH · '
+ return (info.signedIn?L('本机已登录','本機已登入','ログイン済み','Signed in'):L('B 站游客 · 可登录解锁更多画质','B 站訪客','ゲスト','Bilibili guest'))+' · DASH · '
+}
+if(top.chrome?.webview?.addEventListener){
+ const receiveLogin=()=>{
+  const status=document.querySelector('.biliSession small')
+  if(status)status.textContent=L('本机 B 站已登录 · 两厅共用。刷新画质可更新当前视频。','本機已登入，兩廳共用。','ログイン済み。画質を再読込できます。','Signed in on this device. Reload to update quality.')
+  if(typeof discardNextVideo==='function'){discardNextVideo();stageNextVideo()}
+ }
+ if(window===top)chrome.webview.addEventListener('message',e=>{
+  if(e.data!=='echo-bili-ready')return
+  receiveLogin()
+  $('hallView')?.contentWindow.postMessage(e.data,location.origin)
+ })
+ else addEventListener('message',e=>{if(e.origin===location.origin&&e.source===top&&e.data==='echo-bili-ready')receiveLogin()})
 }
 function addBiliLogin(panel){
  const group=document.createElement('div')
@@ -64,22 +99,23 @@ function addBiliLogin(panel){
  }
  group.append(login,hint)
  if(top.chrome?.webview){
-  login.textContent=L('B 站高清登录 / 管理','B 站高清登入 / 管理','Bilibili HD ログイン','Bilibili HD sign-in')
-  const best=document.createElement('button')
-  best.type='button';best.id='preferHD'
-  const render=()=>{
-   const on=localStorage.echoQuality==='hd'
-   best.setAttribute('aria-pressed',String(on))
-   best.textContent=(on?'✓ ':'')+L('高清优先','高清優先','高画質優先','Prefer HD')
-   best.title=L('两厅共用，手动选择其他画质后改记所选档位','兩廳共用畫質選擇','両モードで画質を共有','Both halls remember your selection')
-  }
-  best.onclick=()=>{
-   const pref=localStorage.echoQuality==='hd'?'0':'hd'
-   localStorage.echoQuality=pref;render()
+  login.textContent=L('B 站登录并返回','B 站登入並返回','ログインして戻る','Sign in and return')
+  const manage=document.createElement('button')
+  manage.type='button';manage.textContent=L('管理账号','管理帳號','アカウント管理','Manage account')
+  manage.onclick=()=>top.chrome.webview.postMessage('echoparty-bili-manage')
+  login.after(manage)
+  const label=document.createElement('label'),best=document.createElement('select')
+  label.textContent=($('ktv')?L('观影厅','觀影廳','シアター','Cinema'):'KTV')+' · '+L('默认画质','預設畫質','既定の画質','Default quality')+' '
+  best.id='preferHD'
+  for(const [code,text] of [['hd',L('最高可用','最高可用','最高画質','Highest available')],['120','4K'],['116','1080P 60'],['112','1080P+'],['80','1080P'],['64','720P'],['32','480P'],['16','360P']])best.add(new Option(text,code))
+  best.value=defaultQuality()
+  best.onchange=()=>{
+   localStorage[qualityKey()]=best.value
    const film=$('ktv')?a?.film:t
-   if(film)setBiliQuality($('biliPlayer')||$('video'),film.bv||film.biliMV,pref)
+   if(film)setBiliQuality($('biliPlayer')||$('video'),film.bv||film.biliMV,best.value)
+   if(!$('ktv'))stageNextVideo()
   }
-  render();group.append(best)
+  label.append(best);group.append(label)
   const engine=document.createElement('button')
   engine.type='button'
   const official=localStorage.echoOfficial==='1'
@@ -90,7 +126,7 @@ function addBiliLogin(panel){
    if(engine.isConnected)engine.textContent=L('设置已保存','設定已儲存','保存しました','Saved')
   }
   if($('ktv')?a?.film?.bv:t?.biliMV||t?.bv)group.append(engine)
-  hint.textContent=L('首次在此登录一次，KTV 和观影厅共用这台电脑的 B 站会话，重启后沿用。过期或换号时再登录。开启 B 站弹幕时使用官方播放器。','兩廳共用登入。開啟 B 站彈幕會用官方播放器。','両モードでログインを共有。弾幕は公式プレイヤーで再生します。','Shared sign-in. Bilibili comments use the official player.')
+  hint.textContent=L('内置下载器使用本机 B 站登录，两厅共用。登录后自动返回原房间。手动切换仅限当前视频。','兩廳共用登入。開啟 B 站彈幕會用官方播放器。','両モードでログインを共有。弾幕は公式プレイヤーで再生します。','Shared sign-in. Bilibili comments use the official player.')
  }
  const watch=!!$('ktv')
  if(watch?a?.film?.bv:t?.biliMV||t?.bv){
@@ -110,12 +146,11 @@ function addBiliLogin(panel){
  panel.append(group)
 }
 function restoreBiliQuality(frame,bv){
- const code=localStorage.echoQuality
+ const code=defaultQuality()
  if(code&&/^(hd|\d{1,4})$/.test(code))setBiliQuality(frame,bv,code)
 }
 function setBiliQuality(frame,bv,code){
  if(!frame||!bv)return
- if(typeof code==='string'&&/^(hd|\d{1,4})$/.test(code))localStorage.echoQuality=code
  frame.contentWindow.postMessage({echo:'quality',bv,code},playerOrigin(frame))
 }
 function mvOptions(){
@@ -130,7 +165,7 @@ function paintMvOptions(data){
  if(!dialog.open||!box||!Array.isArray(data.items))return
  box.replaceChildren()
  const current=document.createElement('small')
- current.textContent=data.width&&data.height?playbackLabel(data)+data.width+' × '+data.height:L('可在 B 站播放器内选择可用画质。','可用播放器揀畫質。','プレイヤーで選択してください。','Use the official player controls.')
+ current.textContent=data.width&&data.height?playbackLabel(data)+data.width+' × '+data.height:playerOrigin($('video'))===location.origin?L('正在读取内置播放器画质…','讀取畫質中…','画質を確認中…','Checking quality…'):L('可在 B 站播放器内选择可用画质。','可用播放器揀畫質。','プレイヤーで選択してください。','Use the official player controls.')
  box.append(current)
  for(const item of data.items.slice(0,24)){
   if(typeof item.code!=='string'||typeof item.label!=='string')continue

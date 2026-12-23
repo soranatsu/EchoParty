@@ -103,7 +103,7 @@ dialog:has(.sortBili){width:min(94%,785px)}
 #countIn{display:flex;align-items:center;position:absolute;bottom:calc(100% + 2px);left:50%;transform:translateX(-50%);gap:.65em;border-radius:999px;padding:.44em .78em;font-size:clamp(10px,1.75cqh,18px);background:#10092390;z-index:4;pointer-events:none}
 #countIn[hidden]{display:none}
 #countIn i{border-radius:50%;width:.92em;aspect-ratio:1;background:#fff2;box-shadow:inset 0 0 0 1px #ffffff40}
-#countIn i.lit{background:#ffda71;box-shadow:0 0 .7em #ffc75c8e}
+#countIn i.lit{background:var(--lyric-ink,#54baff);box-shadow:0 0 .7em color-mix(in srgb,var(--lyric-ink,#54baff) 55%,transparent)}
 #countIn i.lit:not(:has(+ i.lit)){background:#fff1a4;transform:scale(calc(1 + .24 * var(--pulse,0)))}
 @container(max-height:335px){#countIn{bottom:99%;font-size:8px;padding:.25em .7em}}
 .resultCard{display:grid;gap:7px;border:1px solid #fc72ae44;background:radial-gradient(ellipse at top right,#a4337655,transparent 72%),#262034;border-radius:14px;padding:12px 14px;margin:2px 0 8px}

@@ -112,7 +112,7 @@
   })
  }
  async function loadPair(code){
-  const track=variants.find(v=>String(v.id)===code)||(code==='hd'?variants[0]:variants.find(v=>v.id<=80)||variants[0])
+  const track=variants.find(v=>String(v.id)===code)||(code==='hd'?variants[0]:variants.find(v=>v.id<=(Number(code)||80))||variants.at(-1))
   const token=++serial
   downloader?.abort()
   if(!track||pair?.track===track){if(pair)parent.postMessage({echo:'cache',bv,message:''},target);return}
@@ -178,10 +178,13 @@
   return
  }
  if(local){
-  document.addEventListener('DOMContentLoaded',()=>{
+  function startCache(){
+   document.documentElement.dataset.cacheStarted='1'
    document.querySelector('#loading button').onclick=retry
    retry()
-  },{once:true})
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startCache,{once:true})
+  else startCache()
   addEventListener('pagehide',()=>{serial++;downloader?.abort();dispose(pair)})
   addEventListener('message',e=>{
    if(!lookup||e.source!==lookup.contentWindow||e.origin!=='https://api.bilibili.com'||e.data?.bv!==bv)return

@@ -13,7 +13,7 @@ dialog{background:#211e32;color:white;width:min(94%,540px);max-height:90dvh;over
 #stage.hasMV #lyric{margin:auto 0 14px}#stage.hasMV #pitchBox{height:18%}
 #stage.film #lyric{display:block;margin:2px 0 9px}#stage.film #line{font-size:clamp(18px,2vw,34px);-webkit-line-clamp:1}#stage.film #next{margin-top:2px;font-size:15px;-webkit-line-clamp:1}#stage.film #pitchBox{height:14%}
 #line{filter:drop-shadow(0 2px 5px #170827) drop-shadow(0 1px 14px #230d3b);text-shadow:none}
-#line span{color:transparent;background:linear-gradient(90deg,#ffda71 0 var(--lit,0%),#fff var(--lit,0%) 100%);background-clip:text;-webkit-background-clip:text}
+#line span{color:transparent;background:linear-gradient(90deg,var(--lyric-ink,#54baff) 0 var(--lit,0%),#fff var(--lit,0%) 100%);background-clip:text;-webkit-background-clip:text}
 #line.dense{font-size:clamp(20px,2vw,34px)}
 summary{cursor:pointer;color:#e3cbff;margin:8px 0}
 @media(max-width:650px){#controls button:not(#mic,#play){padding:4px}#controls{gap:2px}#volume{width:12%}#stage.film #video{min-height:90px}#stage.hasMV #lyric{margin-bottom:6px}#stage.hasMV #next{margin-top:4px}#stage.hasMV #line{font-size:22px}}

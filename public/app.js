@@ -85,7 +85,7 @@ async function init(){
  requestAnimationFrame(draw)
  hall.bind(state,()=>{
   playing=false;audience.reset();stopMic();flushVoices();stopBacking();music.pause();mv.pause()
-  $('video')?.remove();videoBridge=false
+  $('video')?.remove();discardNextVideo();videoBridge=false
   if(startWait){clearTimeout(startWait.timer);startWait=null}
  })
  network.init()
@@ -145,7 +145,9 @@ function state(v,resume=false){
  
  $('stage').classList.toggle('film',!!(t?.bv||t?.biliMV))
  if(t?.bv||t?.biliMV){
- let frame=document.createElement('iframe');frame.id='video';restrictBiliFrame(frame);frame.allow='autoplay';frame.src=videoURL(t,playing);frame.style='width:100%;height:180px;border:none;border-radius:14px';$('lyric').before(frame)
+ if(nextFrame?.dataset.key===videoKey(t)&&!nextFrame.dataset.failed){
+  nextFrame.id='video';nextFrame.hidden=false;nextFrame=null
+ }else createVideoFrame(t,false)
  }}
  if(changed||(!t&&stream))handoffMic(old)
  if(changed){
@@ -177,7 +179,7 @@ function state(v,resume=false){
  $('record').disabled=!mine()
  $('stage').classList.toggle('stopped',!playing)
  micLabel()
- prepareQueue(changed);renderDeck();prepareBack();syncBacking();scheduleStems();document.getElementById("panel").dataset.count=a.queue.length
+ prepareQueue(changed);renderDeck();stageNextVideo();showVideoProgress();prepareBack();syncBacking();scheduleStems();document.getElementById("panel").dataset.count=a.queue.length
  renderLineup()
  if(a.autoStart&&t&&mine()&&!playing){
   const uid=t.uid
@@ -512,24 +514,112 @@ function paintLyrics(index,clock,plan){
  if(line.children[b].style.getPropertyValue('--lit')!==value)line.children[b].style.setProperty('--lit',value)
  }
 }
+const defaultInk='#54baff'
+function applyLyricInk(color){
+ if(!/^#[0-9a-f]{6}$/i.test(color))color=defaultInk
+ document.documentElement.style.setProperty('--lyric-ink',color)
+ return color
+}
+applyLyricInk(localStorage.echoLyricInk)
+function lyricPalette(){
+ const section=document.createElement('section')
+ section.id='lyricPalette'
+ const title=L('歌词高亮颜色','歌詞高亮顏色','歌詞のハイライト','Lyric highlight')
+ const custom=L('自选','自訂','自由選択','Custom')
+ section.innerHTML='<div><strong>'+title+'</strong><span><b>'+L('让星光','讓星光','星の光','Starlight')+'</b>'+L('落在肩上','落在肩上','を浴びて',' on me')+'</span></div><div role="group"></div>'
+ const row=section.lastElementChild
+ row.setAttribute('aria-label',title)
+ const picker=document.createElement('input')
+ picker.type='color';picker.id='lyricColor';picker.setAttribute('aria-label',custom)
+ function select(color,save=true){
+  picker.value=applyLyricInk(color)
+  for(const button of row.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.value===picker.value))
+  if(save)localStorage.echoLyricInk=picker.value
+ }
+ for(const [value,name] of [
+  [defaultInk,L('亮蓝 · 默认','亮藍 · 預設','ブルー · 標準','Blue · Default')],
+  ['#ffda71',L('金黄','金黃','ゴールド','Gold')],
+  ['#ff84b8',L('粉红','粉紅','ピンク','Pink')],
+  ['#65f2cd',L('薄荷绿','薄荷綠','ミント','Mint')],
+  ['#c19aff',L('浅紫','淺紫','パープル','Purple')]
+ ]){
+  const swatch=document.createElement('button')
+  swatch.type='button';swatch.value=value;swatch.title=name;swatch.setAttribute('aria-label',name)
+  swatch.style.setProperty('--ink',value);swatch.onclick=()=>select(value)
+  row.append(swatch)
+ }
+ const label=document.createElement('label')
+ label.append(picker,custom);row.append(label)
+ picker.oninput=()=>select(picker.value)
+ select(localStorage.echoLyricInk,false)
+ body.prepend(section)
+}
 async function settings(){
  modal($('device').title,'<p>'+L('歌词提前量（秒）','歌詞提前量（秒）','歌詞の先行時間（秒）','Lyrics advance (seconds)')+'</p><div class="row"><button id="minus">− 0.2 s</button><b id="shift">'+offset.toFixed(1)+'</b><button id="plus">+ 0.2 s</button><button id="zero">0</button></div><p>'+L('播放时开麦会把歌声发送到房间。暂停试唱仅本机可见，不计分。手动录音会持续到停止或切歌。','播放時開咪會傳聲到房間。暫停試唱只限本機，錄音持續到停止或切歌。','再生中は歌声を共有。停止中の練習は採点・送信しません。録音は停止または曲の変更まで続きます。','Vocals are shared during playback. Paused practice is local and unscored. Manual recording continues until stopped or the next song.')+'</p>')
  for(let [id,v] of [['minus',-.2],['plus',.2],['zero',0]])$(id).onclick=()=>{$('shift').textContent=(offset=v?offset+v:0).toFixed(1)}
- timingControl();soundDevices.open();mountCheck();inputSettings();voiceTiming.panel();bulletSettings();calibrationPanel()
+ timingControl();soundDevices.open();mountCheck();inputSettings();voiceTiming.panel();bulletSettings();calibrationPanel();lyricPalette()
 
 }
 // Retain two playback slots. The room host also stages up to three eligible analyses.
+let nextFrame=null
+function videoKey(song){
+ return JSON.stringify([song.uid,song.bv||song.biliMV,biliPlayerURL(),defaultQuality()])
+}
+function createVideoFrame(song,ahead){
+ const frame=document.createElement('iframe')
+ frame.id=ahead?'nextVideo':'video'
+ frame.hidden=ahead
+ frame.dataset.key=videoKey(song)
+ restrictBiliFrame(frame);frame.allow='autoplay'
+ const url=new URL(videoURL(song,!ahead&&playing),location.href)
+ if(ahead){url.searchParams.set('muted','1');url.searchParams.set('t','0')}
+ frame.src=url.href
+ checkVideoStartup(frame)
+ frame.style='width:100%;height:180px;border:none;border-radius:14px'
+ $('lyric').before(frame)
+ return frame
+}
+function discardNextVideo(){
+ nextFrame?.remove();nextFrame=null
+}
+function stageNextVideo(){
+ const next=a?.lineup?.[1]
+ const eligible=next&&!next.loading&&(next.bv||next.biliMV)&&biliPlayerURL()===location.origin+'/echo-player'
+ if(nextFrame&&(!eligible||nextFrame.dataset.key!==videoKey(next)))discardNextVideo()
+ if(!eligible||!t||nextFrame||($('video')&&!videoBridge))return
+ if(!t.bv&&!readyMedia.get(t.uid)?.ready)return
+ nextFrame=createVideoFrame(next,true)
+ nextFrame.dataset.uid=next.uid
+}
+window.addEventListener('message',e=>{
+ if(!nextFrame||e.source!==nextFrame.contentWindow||e.origin!==location.origin||e.data?.echo!=='cache')return
+ if(e.data.failed)nextFrame.dataset.failed='1'
+ nextFrame.dataset.progress=e.data.failed?'':e.data.message||'✓'
+ showVideoProgress()
+})
+function showVideoProgress(){
+ if(!nextFrame)return
+ const label=$('queue').querySelector('.isNext')
+ if(label&&nextFrame.dataset.progress)label.textContent=L('下一首','下一首','次の曲','Next')+' '+(nextFrame.dataset.progress.match(/\d+%/)?.[0]||'✓')
+}
 let startWait=null
 function startWhenReady(uid){
  if(!s.connected||!a.autoStart||t?.uid!==uid||!mine()||playing)return
  if(startWait?.uid!==uid)startWait={uid,since:performance.now()}
+ if(startWait.sent)return
+ const waitingVideo=$('video')&&playerOrigin($('video'))===location.origin&&!videoBridge
+ const waitingAudio=!t.bv&&(music.readyState<3||t.mv&&mv.readyState<3)
+ if(waitingVideo||waitingAudio){
+  $('buffer').textContent=L('缓存后自动播放','快取後自動播放','準備後に再生','Waiting for media')
+  clearTimeout(startWait.timer);startWait.timer=setTimeout(()=>startWhenReady(uid),200)
+  return
+ }
  const wait=(t.biliAudio||t.video||t.biliMV||t.mv)&&a.hasSeparator&&canSeparate(t)&&!t.notes?.length
  if(wait&&performance.now()-startWait.since<30000){
   clearTimeout(startWait.timer);startWait.timer=setTimeout(()=>startWhenReady(uid),250)
   $('buffer').textContent=L('等首段音高 · 可直接播放','等首段音高 · 可直接播放','ガイド待ち · 再生可','Waiting for guide · Play to skip')
   return
  }
- if(startWait.sent)return
  startWait.sent=true
  $('buffer').textContent=t.bv?'B站':'✓'
  control('readyNext')
@@ -564,6 +654,7 @@ function prepareQueue(changed){
 }
 function prepareAhead(){
  if(!a)return
+ stageNextVideo()
  for(const song of [...a.queue.slice(1,2),...stemWindow()])warm(song)
  scheduleStems()
 }
