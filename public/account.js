@@ -16,6 +16,7 @@ function account(){
  let reg=L('注册','註冊','新規登録','Register')
  modal(login,'<p>'+esc(me||'')+'</p><input id="name" maxlength="18" placeholder="'+L('昵称','暱稱','名前','Name')+'"><input id="pass" type="password" placeholder="'+L('密码，至少 8 位','密碼，最少 8 位','パスワード 8 文字以上','Password · 8+ characters')+'"><div class="row"><button class="primary" id="signin">'+L("登录","登入","ログイン","Sign in")+'</button><button id="register">'+reg+'</button><button id="guest">'+guest+'</button></div><p>'+L('切换身份会离开当前麦位。本机保持登录 30 天。退出或切换账号后，原游客身份无法恢复。','轉身份會落咪。本機訪客身分保留 30 日。','切替時は順番を離れます。ローカルゲストは30日間有効です。','Switching leaves your queue slot. Local guest identity lasts 30 days.')+'</p>'+(me?'<button id="logout">'+L('退出登录','登出','ログアウト','Sign out')+'</button>':''))
  addBiliLogin(body)
+ if((top.echoMac||top.chrome?.webview)&&!externalGuest)updateMenu(body)
  for(let mode of ['signin','register','guest'])$(mode).onclick=()=>auth(mode,$('name').value,$('pass').value)
  if(me)$('logout').onclick=async()=>{await accountPost('/logout',{});sessionStorage.out='1';top.location.replace($('ktv')?'/watch.html':'/index.html')}
 }
@@ -27,10 +28,10 @@ async function auth(mode,name,pass){
 
 // No Bilibili credentials ever pass through the room server.
 function restrictBiliFrame(frame){
- if(!window.chrome?.webview)frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation')
+ if(!(window.echoMac||window.chrome?.webview))frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation')
 }
 function biliPlayerURL(){
- return top.chrome?.webview&&localStorage.echoOfficial!=='1'&&localStorage.biliFly!=='on'?location.origin+'/echo-player':'https://player.bilibili.com/player.html'
+ return (top.echoMac||top.chrome?.webview)&&localStorage.echoOfficial!=='1'&&localStorage.biliFly!=='on'?location.origin+'/echo-player':'https://player.bilibili.com/player.html'
 }
 function checkVideoStartup(frame){
  // On rapid queue changes WebView may finish navigation without running the frame bridge.
@@ -58,20 +59,20 @@ function defaultQuality(){
  return /^(hd|127|120|116|112|80|64|32|16)$/.test(code)?code:$('ktv')?'hd':'80'
 }
 function biliDeviceOptions(){
- if(!top.chrome?.webview)return ''
+ if(!(top.echoMac||top.chrome?.webview))return ''
  return '&echoQuality='+encodeURIComponent(defaultQuality())+'&official='+Number(localStorage.echoOfficial==='1')
 }
 function playbackLabel(info){
  if(!info?.direct)return ''
  return (info.signedIn?L('本机已登录','本機已登入','ログイン済み','Signed in'):L('B 站游客 · 可登录解锁更多画质','B 站訪客','ゲスト','Bilibili guest'))+' · DASH · '
 }
-if(top.chrome?.webview?.addEventListener){
+if((top.echoMac||top.chrome?.webview)?.addEventListener){
  const receiveLogin=()=>{
   const status=document.querySelector('.biliSession small')
   if(status)status.textContent=L('本机 B 站已登录 · 两厅共用。刷新画质可更新当前视频。','本機已登入，兩廳共用。','ログイン済み。画質を再読込できます。','Signed in on this device. Reload to update quality.')
   if(typeof discardNextVideo==='function'){discardNextVideo();stageNextVideo()}
  }
- if(window===top)chrome.webview.addEventListener('message',e=>{
+ if(window===top)(window.echoMac||chrome.webview).addEventListener('message',e=>{
   if(e.data!=='echo-bili-ready')return
   receiveLogin()
   $('hallView')?.contentWindow.postMessage(e.data,location.origin)
@@ -94,15 +95,15 @@ function addBiliLogin(panel){
  }
  login.onclick=()=>{
   if(web){window.open('https://passport.bilibili.com/login','_blank','noopener,noreferrer');return}
-  if(top.chrome?.webview)top.chrome.webview.postMessage('echoparty-bili-login')
+  if((top.echoMac||top.chrome?.webview))(top.echoMac||top.chrome.webview).postMessage('echoparty-bili-login')
   else window.open('https://passport.bilibili.com/login','_blank','noopener,noreferrer')
  }
  group.append(login,hint)
- if(top.chrome?.webview){
+ if((top.echoMac||top.chrome?.webview)){
   login.textContent=L('B 站登录并返回','B 站登入並返回','ログインして戻る','Sign in and return')
   const manage=document.createElement('button')
   manage.type='button';manage.textContent=L('管理账号','管理帳號','アカウント管理','Manage account')
-  manage.onclick=()=>top.chrome.webview.postMessage('echoparty-bili-manage')
+  manage.onclick=()=>(top.echoMac||top.chrome.webview).postMessage('echoparty-bili-manage')
   login.after(manage)
   const label=document.createElement('label'),best=document.createElement('select')
   label.textContent=($('ktv')?L('观影厅','觀影廳','シアター','Cinema'):'KTV')+' · '+L('默认画质','預設畫質','既定の画質','Default quality')+' '
@@ -176,4 +177,65 @@ function paintMvOptions(data){
   button.onclick=()=>{setBiliQuality($('video'),t.bv||t.biliMV,item.code);dialog.close()}
   box.append(button)
  }
+}
+
+const updates={busy:false,asset:null,message:'',views:new Set()}
+function updateMenu(panel){
+ const box=document.createElement('div')
+ box.className='biliSession'
+ const check=document.createElement('button'),download=document.createElement('button'),status=document.createElement('small')
+ status.setAttribute('role','status')
+ check.type=download.type='button'
+ check.id='checkUpdate';download.id='downloadUpdate'
+ check.textContent=L('检查更新','檢查更新','更新を確認','Check updates')
+ download.textContent=L('下载新版','下載新版','ダウンロード','Download update')
+ const git=document.createElement('a')
+ git.href='https://github.com/soranatsu/EchoParty/releases/latest'
+ git.textContent='GitHub ↗';git.target='_blank';git.rel='noopener noreferrer'
+ git.style.color='#82caff'
+ box.append(check,download,git,status);panel.append(box)
+ function render(){
+  if(!box.isConnected){updates.views.delete(render);return}
+  status.textContent=updates.message||'EchoParty · v1.1.4'
+  check.disabled=download.disabled=updates.busy
+  download.hidden=!updates.asset?.newer
+ }
+ updates.views.add(render);render()
+ const paint=text=>{updates.message=text;for(const fn of updates.views)fn()}
+ const request=async(op,body={})=>{
+  const res=await fetch('/desktop-update/'+op,{method:'POST',headers:{'x-echo':'update','Content-Type':'application/json'},body:JSON.stringify(body)})
+  if(!res.ok)throw Error()
+  return res
+ }
+ async function run(task){
+  if(updates.busy)return
+  updates.busy=true
+  try{await task()}catch{paint(L('更新失败，请重试或前往 GitHub 下载','更新失敗，請重試','更新できません。再試行してください','Update failed. Retry or visit GitHub.'))}
+  finally{updates.busy=false;paint(updates.message)}
+ }
+ check.onclick=()=>run(async()=>{
+  updates.asset=null;paint('GitHub …')
+  const x=updates.asset=await (await request('check')).json()
+  paint('v'+x.current+(x.newer?' → v'+x.version+' · '+Math.ceil(x.size/1048576)+' MiB':' · '+L('已是最新版','已是最新版','最新版です','Up to date')))
+ })
+ download.onclick=()=>run(async()=>{
+  const x=updates.asset
+  paint(x.name+' · 0%')
+  const reader=(await request('download',{name:x.name})).body.getReader()
+  const bytes=new Uint8Array(x.size)
+  let n=0,last=0
+  for(;;){
+   const {done,value}=await reader.read()
+   if(done)break
+   bytes.set(value,n);n+=value.length
+   const pct=Math.floor(n*100/x.size)
+   if(last!==pct){last=pct;paint(x.name+' · '+pct+'%')}
+  }
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('')
+  if(n!==x.size||hash!==x.digest)throw Error()
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([bytes]));link.download=x.name
+  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),120000)
+  paint(L('校验通过，请保存文件，结束房间后再打开新版。','校驗通過，請儲存後再開啟新版。','検証済み。保存して終了後に開いてください。','Verified. Save and open after leaving the room.'))
+ })
 }

@@ -93,7 +93,7 @@ async function matchingVideos(x){
  return {list,best:official||good.find(v=>v.rank>=10)}
 }
 function initLayout(){
- if(window.chrome?.webview)document.documentElement.classList.add('native')
+ if((window.echoMac||window.chrome?.webview))document.documentElement.classList.add('native')
  $('panel').onclick=()=>document.body.classList.toggle('showPanel')
  $('closePanel').onclick=()=>document.body.classList.remove('showPanel')
  $('taskStatus').onclick=()=>{document.body.classList.add('showPanel');$('lineupScroll').scrollTop=0;document.querySelector('.songRow.loading')?.scrollIntoView({block:'nearest'})}

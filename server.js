@@ -84,6 +84,7 @@ app.get('/me',(q,r,next)=>{
 },(q,r)=>r.json({host:remote.local(q),external:remote.external(q),name:user(q),lan:process.env.BIND&&process.env.BIND!=='127.0.0.1'&&['localhost','127.0.0.1'].includes(q.hostname)?ips.filter(i=>process.env.BIND==='0.0.0.0'||process.env.BIND===i).map(i=>'https://'+i+':'+tls):[]}))
 app.use((q,r,n)=>user(q)?n():r.sendStatus(401))
 require('./desktop/video-cache')(app,remote,user,dataDir)
+require('./desktop/updates')(app,remote)
 app.post('/cloud-profile',limit({windowMs:60000,limit:60}),(q,r)=>{
  r.set('Cache-Control','private, no-store')
  const name=user(q),guest=name.includes('·')

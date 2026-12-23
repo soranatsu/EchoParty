@@ -91,12 +91,14 @@ module.exports=function remote(app,io,rooms,user,port,sessions,entrance){
   if(await require('./relay-host')(b,gatePort,()=>{if(active===b)close()}))return true
   if(b.privateOnly||active!==b||process.env.ONLY_RELAY)return false
  }
- const path=__dirname+'/bin/cloudflared.exe'
+ const mac=process.platform==='darwin'
+ const path=__dirname+(mac?'/bin/cloudflared':'/bin/cloudflared.exe')
  const sha=crypto.createHash('sha256')
  for await(let buf of fs.createReadStream(path))sha.update(buf)
- if(sha.digest('hex')!=='6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264'||active!==b)return false
+ const expected=mac?fs.readFileSync(path+'.sha256','utf8').trim():'6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264'
+ if(sha.digest('hex')!==expected||active!==b)return false
  if(!(process.env.LIVE_CHECK&&process.env.TEST_SECONDARY)&&await attempt(b,path,['tunnel','--no-autoupdate','--protocol','http2','--url',origin]))return true
- if(active!==b)return false
+ if(mac||active!==b)return false
  return attempt(b,process.env.SystemRoot+'/System32/OpenSSH/ssh.exe',['-F','none','-T','-o','BatchMode=yes','-o','IdentityAgent=none','-o','PubkeyAuthentication=no','-o','ExitOnForwardFailure=yes','-o','StrictHostKeyChecking=accept-new','-o','UserKnownHostsFile=data/party-known-hosts','-o','ConnectTimeout=10','-o','ServerAliveInterval=20','-R','80:127.0.0.1:'+gatePort,'nokey@localhost.run'])
  }
  function attempt(b,path,args){

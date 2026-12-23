@@ -46,7 +46,9 @@ with sf.SoundFile(out/'mix.wav') as source,sf.SoundFile(out/'back.wav','w',44100
   # Stream a short opening first. Keep overlap on both sides for sustained vowels.
   block=44100*(10 if secondary else (26 if not start else 44))
   left=max(0,start-44100)
-  length=min(block,len(source)-start)
+  # Keep a tiny final fragment with the preceding chunk. RMVPE uses 512-sample reflect padding.
+  remaining=len(source)-start
+  length=remaining if remaining<=block+2*44100 else block
   source.seek(left)
   data=source.read(length+44100+start-left,dtype='float32')
   sf.write(out/'part.wav',np.pad(data,((0,44100),(0,0))),44100)
@@ -63,8 +65,9 @@ with sf.SoundFile(out/'mix.wav') as source,sf.SoundFile(out/'back.wav','w',44100
    return x[start-left:start-left+length]
   dest.write(read('ins'))
   vocal=resample_poly(read('voc').mean(axis=1),160,441)
+  padded=np.pad(vocal,(0,max(0,1600-len(vocal)))) if len(vocal)<1600 else vocal
   with torch.no_grad():
-   f=median_filter(pitch.infer_from_audio(vocal,thred=.08),size=7)
+   f=median_filter(pitch.infer_from_audio(padded,thred=.08),size=7)[:(len(vocal)+159)//160]
   midi=np.where((f>=75)&(f<=1050),np.rint(69+12*np.log2(np.maximum(f,1)/440)),0).astype(int)
   # Vectorized note boundaries, plus an energy gate on the isolated vocal.
   edges=np.r_[0,np.flatnonzero(np.diff(midi))+1,len(midi)].tolist()
