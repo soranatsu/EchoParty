@@ -91,9 +91,11 @@ function completeSong(){
  modal(song.title,'<form id="findWords"><input id="wordsTerm" required maxlength="100"><button class="primary">'+L('搜网易云歌词','搵網易雲歌詞','歌詞検索','Find lyrics')+'</button></form><div id="picks"></div><div id="repair"><label>'+L('同步歌词 · LRC','同步歌詞 · LRC','歌詞 · LRC','Timed lyrics · LRC')+'<input type="file" accept=".lrc,.txt" id="importWords"></label><label>'+L('同版本独唱干声 · 提取参考音高','同版清唱 · 分析音高','同じ長さのボーカル音声','Aligned solo vocal for guide notes')+'<input type="file" accept="audio/*" id="importGuide"></label><p id="partStatus"></p><button id="addTrack"></button></div>')
  if(song.bv||song.biliMV||song.biliAudio){
   const button=document.createElement('button')
-  button.id='useCaptions';button.textContent=L('改用 B 站字幕 · AI 优先','改用 B 站字幕 · AI 優先','Bilibili 字幕を使う','Use Bilibili subtitles · AI first')
-  button.onclick=async()=>{button.disabled=true;await loadSongCaptions(song,true);button.disabled=false}
-  $('picks').before(button)
+  button.id='useCaptions'
+  const language=captionSelector(['fr','ru'])
+  button.textContent=L('改用 B 站字幕','改用 B 站字幕','Bilibili 字幕を使う','Use Bilibili subtitles')
+  button.onclick=async()=>{button.disabled=language.disabled=true;await loadSongCaptions(song,true,language.value);button.disabled=language.disabled=false}
+  $('picks').before(language,button)
  }
  $('wordsTerm').value=songTerm(song)
  const status=$('partStatus'),box=$('picks'),abort=new AbortController(),signal=abort.signal

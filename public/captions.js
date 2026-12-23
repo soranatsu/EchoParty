@@ -1,7 +1,16 @@
 // Shared Bilibili captions. Load apart from the video so toggling CC never reloads playback.
-async function videoCaptions(bv,part=1){
+function captionSelector(options,selected=''){
+ const select=document.createElement('select')
+ select.setAttribute('aria-label',L('字幕语言','字幕語言','字幕言語','Subtitle language'))
+ select.add(new Option(L('自动','自動','自動','Auto'),''))
+ if(options.includes('fr'))select.add(new Option('Français','fr'))
+ if(options.includes('ru'))select.add(new Option('Русский','ru'))
+ select.value=selected
+ return select
+}
+async function videoCaptions(bv,part=1,lang=''){
  try{
-  const r=await fetch('/watch-captions/'+encodeURIComponent(bv)+'?p='+part,{signal:AbortSignal.timeout(15000)})
+  const r=await fetch('/watch-captions/'+encodeURIComponent(bv)+'?p='+part+(lang?'&lang='+encodeURIComponent(lang):''),{signal:AbortSignal.timeout(15000)})
   if(r.ok)return await r.json()
  }catch{}
  return {}
@@ -32,25 +41,41 @@ const captionLayer=(()=>{
  }
  async function mount(film){
   const gen=++generation,btn=$('toggleCC')
-  btn.hidden=true;cues=[];tick(0)
+  $('ccLanguage')?.remove();btn.hidden=true;cues=[];tick(0)
   if(!film?.bv)return
-  const data=await videoCaptions(film.bv,film.part||1)
-  if(gen!==generation||!data.cues?.length)return
-  cues=data.cues
-  btn.hidden=false;btn.textContent=data.ai?'AI CC':'CC'
-  btn.title=captionName(data.ai)+' · '+data.language
-  btn.setAttribute('aria-label',btn.title)
+  const initial=await videoCaptions(film.bv,film.part||1)
+  if(gen!==generation)return
   const render=()=>{btn.setAttribute('aria-pressed',String(enabled));tick(movieTime())}
+  function use(data){
+   cues=data.cues;btn.hidden=false;btn.textContent=data.ai?'AI CC':'CC'
+   btn.title=captionName(data.ai)+' · '+data.language
+   btn.setAttribute('aria-label',btn.title)
+   render()
+  }
+  if(initial.cues?.length)use(initial)
+  if(initial.available?.length){
+   const picker=captionSelector(initial.available)
+   picker.id='ccLanguage';btn.after(picker)
+   let active=''
+   picker.onchange=async()=>{
+    picker.disabled=true
+    const data=picker.value?await videoCaptions(film.bv,film.part||1,picker.value):initial
+    if(gen!==generation)return
+    picker.disabled=false
+    if(!data.cues?.length){picker.value=active;toast(L('字幕暂不可用','字幕暫不可用','字幕を取得できません','Captions unavailable'));return}
+    active=picker.value;enabled=true;localStorage.episodeCC='on';use(data);wake()
+   }
+  }
   btn.onclick=()=>{enabled=!enabled;localStorage.episodeCC=enabled?'on':'off';render();wake()}
   render()
  }
  return {mount,tick}
 })()
-async function loadSongCaptions(song,manual=false){
+async function loadSongCaptions(song,manual=false,lang=''){
  if(!manual&&song?.skipLyrics)return
  const bv=song.bv||song.biliMV||song.biliAudio
  if(!bv)return
- const value=captionLyrics(await videoCaptions(bv))
+ const value=captionLyrics(await videoCaptions(bv,1,lang))
  if(song.uid!==t?.uid||!can()||(t.bv||t.biliMV||t.biliAudio)!==bv)return
  if(!manual&&lines.some(x=>x[1]))return
  if(!value.lrc){

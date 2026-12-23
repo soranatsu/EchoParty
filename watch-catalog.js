@@ -83,7 +83,13 @@ function captionURL(track,d,cid){
   return u
  }catch{}
 }
-async function captions(bv,part,get){
+function captionCode(track){
+ const code=String(track.lan||'').toLowerCase().replace(/^ai[-_]/,'').split(/[-_]/)[0]
+ if(['fr','fra','fre'].includes(code)||/法语|法語|français|french/i.test(track.lan_doc))return 'fr'
+ if(['ru','rus'].includes(code)||/俄语|俄語|русск|russian/i.test(track.lan_doc))return 'ru'
+ return code
+}
+async function captions(bv,part,get,preferred=''){
  const api='https://api.bilibili.com/x/'
  const d=(await get(api+'web-interface/view?bvid='+bv)).data
  const page=d?.pages?.[part-1],cid=page?.cid
@@ -92,33 +98,36 @@ async function captions(bv,part,get){
  if(view.code!==0||view.data?.subtitle?.need_login_subtitle)return {}
  const tracks=view.data?.subtitle?.subtitles||[]
  const rank=x=>x.lan==='ai-zh'?0:x.type===1&&x.ai_type===0?1:x.lan?.startsWith('zh')?2:3
- for(const item of tracks.sort((a,b)=>rank(a)-rank(b)).slice(0,3)){
+ const available=[...new Set(tracks.map(captionCode).filter(v=>v==='fr'||v==='ru'))]
+ const candidates=preferred?tracks.filter(v=>captionCode(v)===preferred):tracks
+ for(const item of candidates.sort((a,b)=>rank(a)-rank(b)).slice(0,3)){
   const url=captionURL(item,d,cid)
   if(!url)continue
-  const resp=await fetch(url,{signal:AbortSignal.timeout(5500),redirect:'error'})
-  if(!resp.ok||Number(resp.headers.get('content-length'))>4e6)continue
-  const data=await resp.json()
-  if(!Array.isArray(data.body))continue
+  const resp=await fetch(url,{signal:AbortSignal.timeout(5500),redirect:'error'}).catch(()=>null)
+  if(!resp?.ok||Number(resp.headers.get('content-length'))>4e6)continue
+  const data=await resp.json().catch(()=>null)
+  if(!Array.isArray(data?.body))continue
   const cues=[]
   for(const x of data.body){
    const s=+x.from,e=+x.to,text=String(x.content||'').replace(/[\r\n]+/g,' ').trim().slice(0,320)
    if(text&&s>=0&&e>s&&e<=(page.duration||d.duration||86400)+3)cues.push([s,e,text])
    if(cues.length>=12000)break
   }
-  if(cues.length)return {ai:item.type===1||/^ai-/.test(item.lan),language:String(item.lan||'').slice(0,20),cues:cues.sort((a,b)=>a[0]-b[0])}
+  if(cues.length)return {available,code:captionCode(item),ai:item.type===1||/^ai-/.test(item.lan),language:String(item.lan||'').slice(0,20),cues:cues.sort((a,b)=>a[0]-b[0])}
  }
- return {}
+ return {available}
 }
 function installCaptions(app,get,limit){
  const cache=new Map()
  app.get('/watch-captions/:bv',limit({windowMs:60000,limit:90}),async(q,r)=>{
   const {bv}=q.params,part=Number(q.query.p||1)
   if(!validBv(bv)||!Number.isInteger(part)||part<1||part>9999)return r.sendStatus(400)
-  const key=bv+'-'+part
+  const lang=['fr','ru'].includes(q.query.lang)?q.query.lang:''
+  const key=bv+'-'+part+'-'+lang
   let row=cache.get(key)
   if(!row||row.until<Date.now()){
    if(cache.size>=18)cache.delete(cache.keys().next().value)
-   row={until:Date.now()+30000,data:captions(bv,part,get).catch(()=>({}))}
+   row={until:Date.now()+30000,data:captions(bv,part,get,lang).catch(()=>({}))}
    cache.set(key,row)
   }
   const result=await row.data

@@ -69,10 +69,10 @@ function lyricUnits(text,reading){
   }
  }
  let at=0
- for(const [word] of text.matchAll(/[a-zA-ZÀ-ÿ0-9]+(?:['’\-][a-zA-ZÀ-ÿ0-9]+)*|[ぁ-んァ-ヶ][ゃゅょャュョ]?|./gu)){
+ for(const [word] of text.matchAll(/[\p{Script=Latin}\p{Script=Cyrillic}\p{M}0-9]+(?:['’\-][\p{Script=Latin}\p{Script=Cyrillic}\p{M}0-9]+)*|[ぁ-んァ-ヶ][ゃゅょャュョ]?|./gu)){
   const len=Array.from(word).length
   if(/[\p{L}\p{N}]/u.test(word)){
-   const weight=sounds.get(at)??(/[a-zA-Z]/.test(word)?Math.max(1,(word.match(/[aeiouy]+/gi)||[]).length):1)
+   const weight=sounds.get(at)??((/\p{Script=Cyrillic}/u.test(word)?Math.max(1,(word.match(/[аеёиоуыэюя]/giu)||[]).length):/\p{Script=Latin}/u.test(word)?Math.max(1,(word.normalize('NFD').replace(/\p{M}/gu,'').match(/[aeiouyœæ]+/gi)||[]).length):1))
    units.push({word,at,weight})
   }
   at+=len
