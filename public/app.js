@@ -4,7 +4,17 @@ const L=(...a)=>a[$('lang').selectedIndex]||a[0],label=(ic,t)=>icon(ic)+'<span>'
 const get=async url=>(await fetch(url)).json(),post=(url,obj)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)})
 let clip=[],me,lan,s,a,t,ctx,guide,playing=false,base=0,when=0,lines=[],toastTimer,stream,processor,input,rec,voiceTime=0,trace=[],p=0,stats=[],lastSample=-1,autoDemo=false
 let offset=0,recordBus=null
-const mv=$('mv'),music=$('track'),mine=()=>t?.by===me,can=()=>mine()||a?.people[0]===me,pos=()=>base+(playing?(performance.now()-when)/1000:0),control=(op,data)=>t&&s.emit('control',t.uid,op,data)
+const mv=$('mv'),music=$('track'),mine=()=>t?.by===me,can=()=>mine()||a?.people[0]===me,pos=()=>base+(playing?(performance.now()-when)/1000:0),control=(op,data)=>{
+ if(!t)return
+ if(op==='play'&&t.bv&&!videoBridge&&playerOrigin($('video'))===location.origin){
+  pendingSong=pendingSong===t.uid?null:t.uid
+  toast(pendingSong?L('缓存完成后播放','快取完成後播放','保存後に再生','Play when ready'):L('已取消自动播放','已取消自動播放','自動再生を解除','Autoplay cancelled'))
+  return
+ }
+ if(['pause','play','reset'].includes(op))pendingSong=null
+ s.emit('control',t.uid,op,data)
+}
+let pendingSong=null
 const login=L('登录','登入','ログイン','Sign in'),add=L('点歌','點歌','曲を追加','Add song'),historyText=L('演唱记录','演唱紀錄','歌唱履歴','History'),invite=L('邀请朋友','邀請朋友','招待する','Invite'),guest=L('游客','訪客','ゲスト','Guest'),demoTitle=L('霓虹之夜','霓虹之夜','ネオンの夜','Neon Nights'),demoArtist='EchoParty Originals',micText=L('开麦','開咪','マイク','Mic'),noAudio=L('无法播放，打开音源或导入本地音频','播唔到，請開啟音源或匯入音檔','音源を開くかファイルを追加してください','Open the source or import a playable file'),sing=L('主唱','主唱','ボーカル','Singer')
 const verses=[
 ['让星光落在肩上','让歌声越过海洋','在城市亮起之前','陪我再唱一遍吧'],
@@ -126,7 +136,7 @@ function state(v,resume=false){
  $('stage').style.removeProperty('--aspect')
  lastVideoTime=null
  $('stage').classList.toggle('cinema',!!(t?.bv||t?.biliMV||t?.mv||t?.video))
- videoBridge=false;$('stage').classList.remove('managed');repairs=repairAt=0;flushVoices();music.playbackRate=1;voiceTime=0;noteRange=rangeFor(t?.notes||[])
+ pendingSong=null;videoBridge=false;$('stage').classList.remove('managed');repairs=repairAt=0;flushVoices();music.playbackRate=1;voiceTime=0;noteRange=rangeFor(t?.notes||[])
  $('video')?.remove();if(changed){offset=0;followVocals=true}
  mv.pause();mv.removeAttribute('src');mv.load()
  $('stage').classList.toggle('hasMV',!!(t?.video||t?.mv))
@@ -155,7 +165,7 @@ function state(v,resume=false){
  if(!changed&&(jumped||was!==playing||!playing&&base===0))syncMusic(jumped)
  if((t?.biliMV||t?.bv)&&(filmChanged||jumped||was!==playing||!playing&&base===0)){
  if(videoBridge)driveVideo(base,true)
- else if(!changed||playing){const url=videoURL(t,playing);if($('video').src!==url)$('video').src=url}
+ else if((!changed||playing)&&playerOrigin($('video'))!==location.origin){const url=videoURL(t,playing);if($('video').src!==url)$('video').src=url}
  }
  showNumber(a.number)
  $('song').textContent=t?.title||L('等待点歌','等緊點歌','曲を待っています','Waiting for a song')

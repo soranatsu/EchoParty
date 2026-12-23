@@ -29,6 +29,12 @@ async function auth(mode,name,pass){
 function restrictBiliFrame(frame){
  if(!window.chrome?.webview)frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-presentation')
 }
+function biliPlayerURL(){
+ return top.chrome?.webview&&localStorage.echoOfficial!=='1'&&localStorage.biliFly!=='on'?location.origin+'/echo-player':'https://player.bilibili.com/player.html'
+}
+function playerOrigin(frame){
+ return frame?.src.startsWith(location.origin+'/echo-player?')?location.origin:'https://player.bilibili.com'
+}
 function biliDeviceOptions(){
  if(!top.chrome?.webview)return ''
  return '&echoQuality='+encodeURIComponent(localStorage.echoQuality||'0')+'&official='+Number(localStorage.echoOfficial==='1')
@@ -110,7 +116,7 @@ function restoreBiliQuality(frame,bv){
 function setBiliQuality(frame,bv,code){
  if(!frame||!bv)return
  if(typeof code==='string'&&/^(hd|\d{1,4})$/.test(code))localStorage.echoQuality=code
- frame.contentWindow.postMessage({echo:'quality',bv,code},'https://player.bilibili.com')
+ frame.contentWindow.postMessage({echo:'quality',bv,code},playerOrigin(frame))
 }
 function mvOptions(){
  if(!t||!$('video'))return

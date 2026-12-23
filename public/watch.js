@@ -81,8 +81,15 @@ function screenRead(uid,offset,count,reply){
  if(!owner()||uid!==localUid||!localFile||!Number.isSafeInteger(offset)||!Number.isSafeInteger(count)||count<1||count>384*1024||offset<0||offset+count>localFile.size)return reply(null)
  localFile.slice(offset,offset+count).arrayBuffer().then(b=>reply(hall.active()&&uid===localUid?hall.wire(b):null),()=>reply(null))
 }
+let pendingMovie=null
 function controls(op,v){
  if(!can()||!s.connected)return
+ if(op==='play'&&!bridge&&playerOrigin($('biliPlayer'))===location.origin){
+  pendingMovie=pendingMovie===a.film.uid?null:a.film.uid
+  toast(pendingMovie?L('缓存完成后播放','快取完成後播放','保存後に再生','Play when ready'):L('已取消自动播放','已取消自動播放','自動再生を解除','Autoplay cancelled'))
+  return
+ }
+ if(['pause','end','play'].includes(op))pendingMovie=null
  s.emit('screenControl',a.film.uid,op,v)
  wake()
 }
@@ -98,25 +105,32 @@ function applyVolume(){
  movie.volume=+$('volume').value;movie.muted=movie.volume===0
  btn('sound',movie.muted?'volume-x':'volume-2',L('影片音量','影片音量','音量','Volume'),()=>{
  $('volume').value=movie.muted?.75:0;applyVolume()
- if(a?.film?.bv&&!bridge)loadFrame()
+ if(a?.film?.bv&&!bridge&&playerOrigin($('biliPlayer'))!==location.origin)loadFrame()
  },true)
  if(bridge)sendFrame(false)
  icons()
 }
+let cacheMessage=''
 function loadFrame(){
+ cacheMessage=''
  const film=a?.film;if(!film?.bv)return
  filmOptions.resetQuality();bridge=null;frameAt=performance.now();screenBox.classList.remove('managed')
- const url=new URL('https://player.bilibili.com/player.html')
+ const url=new URL(biliPlayerURL())
  url.search=new URLSearchParams({bvid:film.bv,p:film.part||1,autoplay:+playing,muted:+movie.muted,danmaku:+biliFly,t:pos().toFixed(2)})
  const frame=document.createElement('iframe');frame.id='biliPlayer';restrictBiliFrame(frame);frame.allow='autoplay; fullscreen';frame.title=film.title;frame.src=url.href+biliDeviceOptions()
  $('embed').replaceChildren(frame)
 }
 function sendFrame(jump,rate=1){
- $('biliPlayer')?.contentWindow.postMessage({echo:'transport',bv:a.film.bv,play:playing,volume:movie.volume,seconds:pos(),seek:jump,rate},'https://player.bilibili.com')
+ $('biliPlayer')?.contentWindow.postMessage({echo:'transport',bv:a.film.bv,play:playing,volume:movie.volume,seconds:pos(),seek:jump,rate},playerOrigin($('biliPlayer')))
 }
 window.addEventListener('message',e=>{
- if(e.origin!=='https://player.bilibili.com'||!$('biliPlayer')||e.source!==$('biliPlayer').contentWindow)return
+ if(e.origin!==playerOrigin($('biliPlayer'))||!$('biliPlayer')||e.source!==$('biliPlayer').contentWindow)return
  const d=e.data
+ if(d?.echo==='cache'&&d.bv===a?.film?.bv){
+  cacheMessage=d.failed&&bridge?'':d.message
+  if(d.failed&&bridge)toast(d.message)
+  return
+ }
  if(d?.echo==='hover')return wake()
  if(d?.echo==='qualities'&&a?.film?.bv&&d.bv===a.film.bv)return filmOptions.quality(d)
  if(d?.echo!=='time'||!a.film?.bv||d.bv!==a.film.bv||!Number.isFinite(d.seconds))return
@@ -125,10 +139,12 @@ window.addEventListener('message',e=>{
  if(owner()&&d.duration>0)s.emit('screenDuration',a.film.uid,d.duration)
  }
  bridge={...d,now:performance.now()}
+ if(pendingMovie===a.film.uid){pendingMovie=null;if(!playing)controls('play')}
  setRatio(d.width,d.height)
  if(playing&&d.ended&&owner())controls('end')
 })
 function release(){
+ pendingMovie=null
  movie.pause();movie.removeAttribute('src');movie.load()
  if(objectUrl)URL.revokeObjectURL(objectUrl)
  objectUrl='';bridge=null;filmError='';blocked=false
@@ -154,7 +170,7 @@ function align(){
  wake()
  if(!a?.film)return
  if(a.film.size)alignFile(true)
- else if(bridge)sendFrame(true)
+ else if(bridge||playerOrigin($('biliPlayer'))===location.origin)sendFrame(true)
  else loadFrame()
 }
 function mount(){
@@ -224,7 +240,7 @@ function updateClock(){
  $('elapsed').textContent=time(drag?+seek.value:at)
  const unavailable=!s.connected||!a.available
  let msg=unavailable?L('等待连接','等待連線','再接続中','Reconnecting'):!f?L('可先邀请朋友或开麦聊天','可以先邀請朋友','招待・通話が可能です','Invite friends or start talking'):
- filmError||blocked&&L('点击画面开启播放','點畫面開始','タップして再生','Tap to start')||
+ filmError||f.bv&&cacheMessage||blocked&&L('点击画面开启播放','點畫面開始','タップして再生','Tap to start')||
  (f.bv&&!bridge?L('B 站跟播 · 偏移时点重新同步','B 站跟播 · 可手動同步','Bilibili · 必要なら再同期','Bilibili · resync if needed'):
  playing&&f.size&&movie.readyState<3?L('缓冲中…','緩衝中…','読み込み中','Buffering'):
  (playing?L('播放中','播放中','再生中','Playing'):L('已暂停','已暫停','一時停止','Paused'))+' · '+(a.locked?L('仅房主控制','房主控制','ホストのみ','Host only'):L('共同控制','共同控制','全員操作','Shared controls')))
@@ -238,7 +254,7 @@ function correct(){
  if(f.size&&movie.readyState>=1&&!movie.seeking||bridge&&performance.now()-bridge.now<700)
  s.volatile.emit('screenClock',f.uid,a.revision,movieTime(),roomTime.clock())
  if(bridge?.paused&&!bridge.ended)sendFrame(false)
- if(f.bv&&!bridge&&f.duration&&pos()>=f.duration&&performance.now()-frameAt>1000)controls('end')
+ if(f.bv&&!bridge&&playerOrigin($('biliPlayer'))!==location.origin&&f.duration&&pos()>=f.duration&&performance.now()-frameAt>1000)controls('end')
  }else if(f.size&&movie.readyState>=2&&!movie.seeking){
  const delta=pos()-movie.currentTime
  if(Math.abs(delta)>.28||movie.paused)alignFile(true)

@@ -1,11 +1,62 @@
-// Desktop DASH range streaming and official-player fallback for the active room.
+// Desktop DASH session cache and official-player fallback for the active room.
 (()=>{
- if(window.top===window||location.origin!=='https://player.bilibili.com'||location.pathname!=='/player.html')return
+ if(window.top===window)return
+ const local=location.origin==='__HOST__'&&location.pathname==='/echo-player'
+ const source=location.origin==='https://api.bilibili.com'&&location.pathname==='/x/web-interface/view'
+ if(!local&&!source&&(location.origin!=='https://player.bilibili.com'||location.pathname!=='/player.html'))return
  const bv=new URLSearchParams(location.search).get('bvid')
  if(!/^BV[0-9A-Za-z]{10}$/.test(bv))return
- const target='__HOST__'
- if(location.ancestorOrigins[0]!==target)return
+ const target=location.ancestorOrigins[0]
+ if(target!=='__HOST__')return
  const params=new URLSearchParams(location.search)
+ let cid,lookup,deadline,downloader
+ function report(message,percent,failed=false){
+  if(!local)return
+  const panel=document.getElementById('loading')
+  if(!panel)return
+  panel.hidden=false;panel.style.display='grid'
+  panel.querySelector('small').textContent=message
+  const bar=panel.querySelector('progress')
+  if(percent==null)bar.removeAttribute('value');else bar.value=percent/100
+  bar.hidden=failed
+  panel.querySelector('button').hidden=!failed
+  parent.postMessage({echo:'cache',bv,message,failed},target)
+ }
+ function retry(){
+  clearTimeout(deadline);lookup?.remove()
+  report('正在获取可用画质…')
+  lookup=document.createElement('iframe')
+  lookup.hidden=true
+  const uri=new URL('https://api.bilibili.com/x/web-interface/view')
+  uri.searchParams.set('bvid',bv)
+  uri.hash=String(Number(params.get('p'))||1)
+  lookup.src=uri.href
+  document.body.append(lookup)
+  deadline=setTimeout(()=>{lookup.remove();report('获取视频信息超时，请重试',null,true)},20000)
+ }
+ async function cache(track,kind,signal,progress){
+  const urls=[track.baseUrl,...(track.backupUrl||[])].filter(cdn).slice(0,3)
+  const response=await fetch('/echo-cache',{signal,method:'POST',headers:{'Content-Type':'application/json','X-Echo-Video':'__VIDEO_KEY__'},body:JSON.stringify({bv,cid,kind,id:track.id,urls})})
+  if(!response.ok)throw Error()
+  const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let pending=''
+  for(;;){
+   const {value,done}=await reader.read()
+   if(done)throw Error()
+   const lines=(pending+value).split('\n')
+   pending=lines.pop()
+   for(const line of lines){
+    const data=JSON.parse(line)
+    if(data.error)throw Error(data.error)
+    if(data.src)return {baseUrl:data.src}
+    progress[kind]=data.loaded/data.size
+    const percent=Math.floor((progress.video*.9+progress.audio*.1)*100)
+    const msg='正在缓存 '+progress.label+' · '+percent+'%'
+    if(!pair)report(msg,percent)
+    else parent.postMessage({echo:'cache',bv,message:msg},target)
+   }
+  }
+ }
  let pair=null,variants=[],audioTrack,signedIn=false,serial=0,preference=params.get('echoQuality')||'0',stalled=0
  // Request only the selected public part, with this WebView's own Bilibili session.
  // No session, CDN URL or media bytes are sent to the room.
@@ -19,7 +70,7 @@
  const playable=(track,kind)=>cdn(track.baseUrl)&&document.createElement(kind).canPlayType(kind+'/mp4; codecs="'+track.codecs+'"')
  async function prepare(){
   if(params.get('danmaku')==='1'||params.get('official')==='1')return
-  const part=Number(params.get('p')||1)
+  const part=Number(location.hash.slice(1)||1)
   const info=await metadata('web-interface/view?bvid='+bv)
   const item=info.pages?.[part-1]
   if(!Number.isSafeInteger(item?.cid)||info.rights?.pay||info.rights?.arc_pay||info.is_upower_exclusive)return
@@ -30,7 +81,7 @@
   if(!audioTrack)return
   const sorted=m.dash.video.filter(t=>playable(t,'video')).sort((a,b)=>b.id-a.id||Number(b.codecs.startsWith('avc'))-Number(a.codecs.startsWith('avc')))
   variants=sorted.filter((t,i)=>sorted.findIndex(v=>v.id===t.id)===i)
-  if(variants.length)loadPair(preference)
+  parent.postMessage({echo:'manifest',bv,cid:item.cid,signedIn,variants,audioTrack},target)
  }
  function dispose(p){
   if(!p)return
@@ -41,6 +92,7 @@
   const lastPosition=pair?.v.currentTime??wanted?.seconds??0
   serial++;stalled=0
   dispose(pair);pair=null;variants=[]
+  if(local){report('缓存视频无法播放，请重试',null,true);return}
   const el=document.querySelector('video')
   if(el&&wanted){wanted.seconds=lastPosition;wanted.seek=true;apply(el)}
   qualities()
@@ -62,18 +114,25 @@
  async function loadPair(code){
   const track=variants.find(v=>String(v.id)===code)||(code==='hd'?variants[0]:variants.find(v=>v.id<=80)||variants[0])
   const token=++serial
-  if(!track||pair?.track===track)return
+  downloader?.abort()
+  if(!track||pair?.track===track){if(pair)parent.postMessage({echo:'cache',bv,message:''},target);return}
+  const controller=downloader=new AbortController()
   const host=document.createElement('div'),v=document.createElement('video'),a=document.createElement('audio')
   const next={host,v,a,track}
   const at=pair?.v.currentTime??document.querySelector('video')?.currentTime??Number(params.get('t')||0)
   try{
-   await Promise.all([buffer(v,track,at),buffer(a,audioTrack,at)])
+   const progress={video:0,audio:0,label:Math.min(track.width,track.height)+'P'}
+   const [video,audio]=await Promise.all([cache(track,'video',controller.signal,progress),cache(audioTrack,'audio',controller.signal,progress)])
+   if(token!==serial)return
+   await Promise.all([buffer(v,video,at),buffer(a,audio,at)])
    if(token!==serial){dispose(next);return}
    const old=pair?.v||document.querySelector('video')
    const where=old?.readyState?old.currentTime:wanted?.seconds??at
    if(!wanted)wanted={play:params.get('autoplay')==='1',volume:params.get('muted')==='1'?0:1}
    old?.pause()
    dispose(pair);pair=next;stalled=0
+   document.getElementById('loading').style.display='none'
+   parent.postMessage({echo:'cache',bv,message:''},target)
    host.style.cssText='position:fixed;inset:0;background:black;z-index:2147483647'
    v.style.cssText='width:100%;height:100%;object-fit:contain'
    host.attachShadow({mode:'closed'}).append(v,a)
@@ -81,7 +140,14 @@
    v.onerror=a.onerror=()=>{if(pair===next)fallback()}
    wanted.seconds=where;wanted.seek=true
    syncPair();qualities()
-  }catch{dispose(next);if(token===serial){if(!pair)fallback();else qualities()}}
+  }catch(e){
+   controller.abort();dispose(next)
+   if(token!==serial)return
+   const message=e.message==='space'?'缓存空间不足，请释放磁盘空间或退出重开':'下载失败，请重试或更换画质'
+   if(!pair)report(message,null,true)
+   else parent.postMessage({echo:'cache',bv,message,failed:true},target)
+   qualities()
+  }
  }
  function syncPair(){
   if(!pair||!wanted)return
@@ -107,7 +173,26 @@
   for(const el of [v,a])if(el.paused&&!el.ended)el.play().catch(e=>{if(e.name==='NotAllowedError'&&pair?.v===v)fallback()})
  }
  document.addEventListener('play',e=>{if(pair&&e.target instanceof HTMLMediaElement)e.target.pause()},true)
- document.addEventListener('DOMContentLoaded',()=>prepare().catch(()=>{}),{once:true})
+ if(source){
+  prepare().catch(()=>{}).finally(()=>parent.postMessage({echo:'lookupEnd',bv},target))
+  return
+ }
+ if(local){
+  document.addEventListener('DOMContentLoaded',()=>{
+   document.querySelector('#loading button').onclick=retry
+   retry()
+  },{once:true})
+  addEventListener('pagehide',()=>{serial++;downloader?.abort();dispose(pair)})
+  addEventListener('message',e=>{
+   if(!lookup||e.source!==lookup.contentWindow||e.origin!=='https://api.bilibili.com'||e.data?.bv!==bv)return
+   const d=e.data
+   if(d.echo!=='manifest'&&d.echo!=='lookupEnd')return
+   clearTimeout(deadline);lookup.remove();lookup=null
+   if(!d.variants?.length||!d.audioTrack){report('当前视频没有可缓存的音视频流，请检查登录或重试',null,true);return}
+   ;({cid,signedIn,variants,audioTrack}=d)
+   loadPair(preference)
+  })
+ }
  let last=0,wanted=null,pending=false
  function wake(){if(performance.now()-last>180){last=performance.now();parent.postMessage({echo:'hover'},target)}}
  document.addEventListener('pointermove',wake,true)
@@ -128,9 +213,9 @@
  // Report only official menu items. Leave login and membership restrictions to the player.
  const choices=()=>Array.from(document.querySelectorAll('.bpx-player-ctrl-quality-menu-item[data-value]'))
  function qualities(){
-  if(pair){
+  if(local&&variants.length){
    const label=t=>Math.min(t.width,t.height)+'P'+(Number.parseInt(t.frameRate)/Number(t.frameRate?.split?.('/')[1]||1)>50?' 60FPS':'')+(t.id===112?' +':'')
-   parent.postMessage({echo:'qualities',bv,direct:true,signedIn,selected:label(pair.track),items:variants.map(t=>({code:String(t.id),label:label(t)})),width:pair.v.videoWidth,height:pair.v.videoHeight},target)
+   parent.postMessage({echo:'qualities',bv,direct:true,signedIn,selected:pair?label(pair.track):null,items:variants.map(t=>({code:String(t.id),label:label(t)})),width:pair?.v.videoWidth,height:pair?.v.videoHeight},target)
    return
   }
   const selected=document.querySelector('.bpx-player-ctrl-quality-result')?.textContent.trim()
@@ -157,7 +242,7 @@
  if(e.source!==parent||e.origin!==target||d?.bv!==bv)return
  if(d.echo==='quality'){
   if(typeof d.code==='string'&&/^(hd|\d{1,4})$/.test(d.code))preference=d.code
-  if(pair){if(typeof d.code==='string')loadPair(preference);qualities();return}
+  if(local){if(variants.length&&typeof d.code==='string'&&(!pair||!downloader||pair.track.id!==Number(d.code)))loadPair(preference);qualities();return}
   if(typeof d.code==='string'&&/^(hd|\d{1,4})$/.test(d.code))selectQuality(d.code,++selection)
   else qualities()
   return

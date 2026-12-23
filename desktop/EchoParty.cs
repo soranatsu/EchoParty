@@ -153,7 +153,7 @@ class PartyWindow:Form {
    }
   };
  }
- const string Probe="addEventListener('message',e=>{const d=e.data;if(e.origin==='https://player.bilibili.com'&&d?.echo==='time'&&e.source===document.querySelector('#video,#biliPlayer')?.contentWindow)window.echoProbe=[!!d.signedIn,!!d.direct,d.width,d.height,d.seconds,d.skew,d.running,d.paused,performance.now(),d.frames,d.audioBytes]})";
+ const string Probe="addEventListener('message',e=>{const d=e.data;if(e.origin===location.origin&&d?.echo==='time'&&e.source===document.querySelector('#video,#biliPlayer')?.contentWindow)window.echoProbe=[!!d.signedIn,!!d.direct,d.width,d.height,d.seconds,d.skew,d.running,d.paused,performance.now(),d.frames,d.audioBytes]})";
  async Task<string> CheckSync(CoreWebView2Environment env,CoreWebView2 core,string bridge,bool watch){
   using(var peer=new WebView2{Width=720,Height=460}){
    Controls.Add(peer);
@@ -177,9 +177,9 @@ class PartyWindow:Form {
     if(cmd=="seek")ok+="&&Math.abs(echoProbe[4]-32)<.25";
     if(cmd=="resume")ok+="&&echoProbe[4]>32.3";
     ok+=")";
-    for(int i=0;i<75;i++){
+    for(int i=0;i<260;i++){
      if(await core.ExecuteScriptAsync(ok)=="true"&&await other.ExecuteScriptAsync(ok)=="true")break;
-     if(i==74)throw new Exception("HD "+watch+" "+cmd+" "+await core.ExecuteScriptAsync("window.echoProbe")+" / "+await other.ExecuteScriptAsync("window.echoProbe"));
+     if(i==259)throw new Exception("HD "+watch+" "+cmd+" "+await core.ExecuteScriptAsync("window.echoProbe")+" / "+await other.ExecuteScriptAsync("window.echoProbe"));
      await Task.Delay(160);
     }
     if(cmd=="ready")continue;
@@ -192,10 +192,10 @@ class PartyWindow:Form {
    await Task.Delay(400);
    foreach(int quality in new[]{32,80}){
     await core.ExecuteScriptAsync(watch?"filmOptions.query('"+quality+"')":"setBiliQuality($('video'),t.bv||t.biliMV,'"+quality+"')");
-    for(int i=0;i<70;i++){
+    for(int i=0;i<260;i++){
      await Task.Delay(160);
      if(await core.ExecuteScriptAsync("Boolean(echoProbe[1]&&echoProbe[7]&&echoProbe[3]==="+(quality==32?480:1080)+")")=="true")break;
-     if(i==69)throw new Exception("HD switch "+quality+" "+await core.ExecuteScriptAsync("window.echoProbe"));
+     if(i==259)throw new Exception("HD switch "+quality+" "+await core.ExecuteScriptAsync("window.echoProbe"));
     }
    }
    return summary+" 480p -> 1080p OK";
@@ -267,6 +267,8 @@ class PartyWindow:Form {
    var start=new ProcessStartInfo(Path.Combine(Entry.Runtime,"node.exe"),"launch.js --desktop"){
     WorkingDirectory=Entry.Root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardInput=true,RedirectStandardError=true
    };
+   string cacheKey=Guid.NewGuid().ToString("N");
+   start.EnvironmentVariables["ECHO_VIDEO_KEY"]=cacheKey;
    start.EnvironmentVariables.Remove("NODE_OPTIONS");
    start.EnvironmentVariables.Remove("LIVE_CHECK");
    start.EnvironmentVariables.Remove("TESTING");
@@ -292,7 +294,7 @@ class PartyWindow:Form {
    var core=web.CoreWebView2;
    core.Settings.IsStatusBarEnabled=false;core.Settings.AreDevToolsEnabled=false;
    core.Settings.IsZoomControlEnabled=true;
-   var bridge=File.ReadAllText(Path.Combine(Entry.Root,"desktop","frame-clock.js")).Replace("__HOST__",home.TrimEnd('/'));
+   var bridge=File.ReadAllText(Path.Combine(Entry.Root,"desktop","frame-clock.js")).Replace("__HOST__",home.TrimEnd('/')).Replace("__VIDEO_KEY__",cacheKey);
    await core.AddScriptToExecuteOnDocumentCreatedAsync(bridge);
    core.WebMessageReceived+=(o,e)=>{
     if(!e.Source.StartsWith(home,StringComparison.OrdinalIgnoreCase))return;
@@ -326,7 +328,7 @@ class PartyWindow:Form {
    web.BringToFront();loading.Visible=false;web.Focus();
    if(Entry.Check){
     string result="";
-    for(int i=0;i<90;i++){
+    for(int i=0;i<300;i++){
      await Task.Delay(180);
      result=await core.ExecuteScriptAsync("Boolean(document.querySelector('#online:not([hidden])') && document.querySelector('#queue .row') && document.querySelector('#line').textContent && document.querySelector('#buffer').textContent==='✓')");
      if(result=="true")break;
@@ -389,7 +391,7 @@ class PartyWindow:Form {
      await core.ExecuteScriptAsync("music.volume=0; control('film','BV1sbUYBpEGd')");
      await Task.Delay(900);
      await core.ExecuteScriptAsync("control('play')");
-     for(int i=0;i<100;i++){
+     for(int i=0;i<300;i++){
       await Task.Delay(180);
       result=await core.ExecuteScriptAsync("Boolean(videoBridge && lastVideoTime?.rate && lastVideoTime.seconds>1 && $('video').clientHeight>=$('stage').clientHeight-2 && $('video').clientWidth>=$('stage').clientWidth-2 && $('transport').contains($('skip')))");
       if(result=="true")break;
@@ -429,7 +431,7 @@ class PartyWindow:Form {
     if(result!="true")throw new Exception("未能切回原有 KTV 房间");
     line+=" diagnostics + same-room switch OK";
     core.Navigate(home+"watch.html");
-    for(int i=0;i<75;i++){
+    for(int i=0;i<260;i++){
      await Task.Delay(180);
      result=await core.ExecuteScriptAsync("Boolean(location.pathname==='/watch.html' && document.querySelector('#online:not([hidden])') && document.querySelector('#bili')?.offsetWidth>0 && document.querySelector('#mic')?.offsetWidth>=40)");
      if(result=="true")break;
@@ -451,7 +453,7 @@ class PartyWindow:Form {
      await core.ExecuteScriptAsync("movie.volume=0;movie.muted=true;sendFilm({kind:'bili',bv:'BV1sbUYBpEGd',title:'MV',duration:258})");
      await Task.Delay(850);
      await core.ExecuteScriptAsync("controls('play')");
-     for(int i=0;i<90;i++){
+     for(int i=0;i<300;i++){
       await Task.Delay(180);
       result=await core.ExecuteScriptAsync("Boolean(bridge?.running && bridge.seconds>0)");
       if(result=="true")break;

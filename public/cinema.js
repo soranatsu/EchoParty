@@ -37,8 +37,13 @@ function videoSurface(){
  changes.observe(stage,{attributes:true,attributeFilter:['class']})
  stage.addEventListener('dblclick',e=>{if(!e.target.closest('button,input,select'))$('full').click()})
  window.addEventListener('message',e=>{
- if(e.origin!=='https://player.bilibili.com'||!$('video')||e.source!==$('video').contentWindow)return
+ if(e.origin!==playerOrigin($('video'))||!$('video')||e.source!==$('video').contentWindow)return
  const data=e.data
+ if(data?.echo==='cache'&&data.bv===(t?.bv||t?.biliMV)){
+  if(data.failed)toast(data.message)
+  $('mvQuality').title=data.message||''
+  return
+ }
  if(data?.echo==='qualities'&&t&&data.bv===(t.bv||t.biliMV)){paintMvOptions(data);return}
  if(data?.echo==='hover'){wakeVideo();return}
  if(data?.echo!=='time'||!t||data.bv!==(t.bv||t.biliMV)||!Number.isFinite(data.seconds)||data.seconds<0||data.seconds>14400)return
@@ -46,8 +51,9 @@ function videoSurface(){
  if(!videoBridge){
  if(t.bv&&can()&&data.duration>0&&Math.abs(t.duration-data.duration)>.5)control('length',data.duration)
  videoBridge=true;$('stage').classList.add('managed')
+ if(pendingSong===t.uid){pendingSong=null;if(!playing&&can())control('play')}
  restoreBiliQuality($('video'),data.bv)
- driveVideo(t.bv?(mine()?base:roomClock()):mediaClock(),true)
+ driveVideo(t.bv?(mine()||!playing?base:roomClock()):mediaClock(),true)
  }
  lastVideoTime={direct:data.direct,at:performance.now(),seconds:data.seconds,rate:data.running?1:0,paused:data.paused,muted:data.muted}
  if(data.ended&&playing&&mine()&&t.bv){playing=false;finish()}
@@ -94,7 +100,7 @@ async function toggleStage(){
  wakeVideo()
 }
 function driveVideo(seconds,seek,rate=1){
- $('video')?.contentWindow.postMessage({echo:'transport',bv:t.bv||t.biliMV,play:playing,volume:t.bv?music.volume:0,seconds:Math.max(0,seconds),seek,rate},'https://player.bilibili.com')
+ $('video')?.contentWindow.postMessage({echo:'transport',bv:t.bv||t.biliMV,play:playing,volume:t.bv?music.volume:0,seconds:Math.max(0,seconds),seek,rate},playerOrigin($('video')))
 }
 function waitingForMedia(){
  if(!t)return true

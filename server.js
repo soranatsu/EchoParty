@@ -73,7 +73,7 @@ app.post('/auth',limit({windowMs:60000,limit:30}),async(q,r)=>{
  r.cookie(cookieName,id,{httpOnly:true,sameSite:'lax',maxAge,secure:remote.external(q)&&(!process.env.TESTING||!!process.env.LIVE_CHECK)||q.secure||q.headers['x-forwarded-proto']==='https'}).json({name})
 })
 app.post('/logout',(q,r)=>{let id=q.headers.cookie?.match(sessionCookie)?.[1];if(id){sessions.delete(id);db.prepare('DELETE FROM local_guests WHERE token=?').run(digest(id))}r.clearCookie(cookieName).end()})
-app.get('/.well-known/echoparty',(q,r)=>remote.local(q)?r.json({app:'EchoParty',api:10,http:port,tls,bind:bindAddress}):r.sendStatus(404))
+app.get('/.well-known/echoparty',(q,r)=>remote.local(q)?r.json({app:'EchoParty',api:11,http:port,tls,bind:bindAddress}):r.sendStatus(404))
 app.get('/me',(q,r,next)=>{
  let id=q.headers.cookie?.match(sessionCookie)?.[1]
  if(remote.local(q)&&id&&!user(q)){
@@ -83,6 +83,7 @@ app.get('/me',(q,r,next)=>{
  next()
 },(q,r)=>r.json({host:remote.local(q),external:remote.external(q),name:user(q),lan:process.env.BIND&&process.env.BIND!=='127.0.0.1'&&['localhost','127.0.0.1'].includes(q.hostname)?ips.filter(i=>process.env.BIND==='0.0.0.0'||process.env.BIND===i).map(i=>'https://'+i+':'+tls):[]}))
 app.use((q,r,n)=>user(q)?n():r.sendStatus(401))
+require('./desktop/video-cache')(app,remote,user,dataDir)
 app.post('/cloud-profile',limit({windowMs:60000,limit:60}),(q,r)=>{
  r.set('Cache-Control','private, no-store')
  const name=user(q),guest=name.includes('·')

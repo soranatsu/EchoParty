@@ -1,5 +1,5 @@
 function videoURL(song,play){
- return 'https://player.bilibili.com/player.html?danmaku='+Number(localStorage.biliFly==='on')+'&autoplay='+Number(play)+'&muted='+Number(!!song.biliMV)+'&t='+Math.max(0,pos()).toFixed(2)+'&bvid='+(song.biliMV||song.bv)+biliDeviceOptions()
+ return biliPlayerURL()+'?danmaku='+Number(localStorage.biliFly==='on')+'&autoplay='+Number(play)+'&muted='+Number(!!song.biliMV)+'&t='+Math.max(0,pos()).toFixed(2)+'&bvid='+(song.biliMV||song.bv)+biliDeviceOptions()
 }
 async function findMV(x){
  let box=document.createElement('div');$('title').after(box)
