@@ -1,4 +1,4 @@
-param([string]$Target='EchoParty.exe',[switch]$Video)
+param([string]$Target='EchoParty.exe',[switch]$Video,[switch]$BiliAnalysis)
 $ErrorActionPreference='Stop'
 $dir=Join-Path $env:TEMP ('EchoParty-check-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir|Out-Null
@@ -11,9 +11,9 @@ try{
  $socket.Start()
  $busy+=$socket
  }
- $verify=if($Video){'--verify-mv'}else{'--verify'}
+ $verify=if($BiliAnalysis){'--verify-bili-analysis'}elseif($Video){'--verify-mv'}else{'--verify'}
  $p=Start-Process -FilePath $exe -WorkingDirectory $dir -ArgumentList $verify -WindowStyle Hidden -PassThru
- if(!$p.WaitForExit(65000)){throw 'Verify timeout'}
+ if(!$p.WaitForExit($(if($BiliAnalysis){185000}else{65000}))){throw 'Verify timeout'}
  if ($p.ExitCode -ne 0){Get-Content "$env:LOCALAPPDATA\EchoParty\startup-error.txt" -ErrorAction SilentlyContinue;throw "Verification failed $($p.ExitCode)"}
  Get-Content "$env:LOCALAPPDATA\EchoParty\verify.txt"
 }finally{foreach($socket in $busy){$socket.Stop()}}

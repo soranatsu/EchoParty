@@ -4,7 +4,7 @@
 
 下载 Windows x64 EXE 后双击。需要 Microsoft Edge WebView2 Runtime。EXE 内含 Node.js 运行环境，启动时解压到当前 Windows 用户的数据目录。程序未做 Authenticode 签名。校验值在 Release 的 SHA-256 文件中。
 
-桌面应用可以使用游客模式、局域网联机和本地导入。使用自己的公网中继时，参考 [中继文档](relay/README.md)。发布包不带任何站点私钥或中继密钥。网页固定入口是单独部署的服务。桌面 RVC 需要独立安装模型，可通过 ECHO_RVC 指定目录。
+桌面应用可以使用游客模式、局域网联机和本地导入。使用自己的公网中继时，参考 [中继文档](relay/README.md)。发布包不带任何站点私钥或中继密钥。网页固定入口是单独部署的服务。桌面 RVC 需要独立安装模型，可通过 ECHO_RVC 指定目录，也可在当前用户的 %LOCALAPPDATA%/EchoParty/rvc-path 文件中填入 RVC 根目录的绝对路径。对于已取得可解码音轨且时长不超过 10 分钟的 B 站歌曲，RVC 不可用时会在后台从混音估计旋律。
 
 ## Windows x64 源码构建
 

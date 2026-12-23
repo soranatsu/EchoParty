@@ -1,9 +1,11 @@
 const fs=require('fs'),path=require('path'),os=require('os'),{spawn}=require('child_process')
 function runtimeRoot(){
  if(process.env.ECHO_RVC)return path.resolve(process.env.ECHO_RVC)
- try{
-  const saved=fs.readFileSync(path.join(process.env.ECHO_DATA||'data','rvc-path'),'utf8').trim()
-  if(path.isAbsolute(saved))return saved
+ const locations=[path.join(process.env.ECHO_DATA||'data','rvc-path')]
+ if(process.env.LOCALAPPDATA)locations.push(path.join(process.env.LOCALAPPDATA,'EchoParty','rvc-path'))
+ for(const location of locations)try{
+  const saved=fs.readFileSync(location,'utf8').trim()
+  if(path.isAbsolute(saved)&&fs.existsSync(path.join(saved,'runtime','python.exe')))return saved
  }catch{}
  return path.join(process.cwd(),'rvc')
 }
@@ -31,7 +33,7 @@ module.exports=({app,io,rooms,tracks,user,remote,audioDir,key})=>{
   job.percent=pct;job.lane=lane
   for(const song of job.songs){
    song.lane=lane;song.percent=pct
-   if(!song.suppliedGuide&&job.notes)song.notes=job.notes
+   if(!song.suppliedGuide&&job.notes?.length){song.notes=job.notes;delete song.estimatedGuide}
    if(full)publish(job.room,song)
    else io.to(job.room.code).volatile.emit('stemProgress',song.uid,pct,lane)
   }
@@ -39,7 +41,7 @@ module.exports=({app,io,rooms,tracks,user,remote,audioDir,key})=>{
  function finish(a,song,id,file){
   file.at=Date.now()
   song.back=id;song.percent=100;song.lane='done'
-  if(!song.suppliedGuide)song.notes=file.guide
+  if(!song.suppliedGuide&&file.guide?.length){song.notes=file.guide;delete song.estimatedGuide}
   publish(a,song)
  }
  function rank(job){

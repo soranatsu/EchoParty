@@ -152,6 +152,7 @@ function paintStatus(){
  }else if(t){
  info=(t.backing?L('伴奏中','伴奏中','伴奏','Backing'):L('原唱中','原唱中','原曲','Original'))+' · '+(t.demo||t.suppliedGuide?L('参考旋律','參考旋律','ガイド','Guide'):t.notes?.length?L('AI 人声音高','AI 人聲音高','AI ボーカル音高','AI vocal pitch'):L('未检测到主唱','未檢出主唱','歌声なし','No vocals detected'))
  }
+ if(t?.estimatedGuide&&!hasMix)info=L('混音旋律估计 · 可配对人声轨','混音旋律估計 · 可配對人聲','ミックスから推定','Estimated from the mix')
  if(t?.backing&&!hasMix&&t?.percent>=0)info=L('伴奏就绪后切换','伴奏就緒後切換','準備後に切替','Switch when ready')+' · '+(t.percent||0)+'%'
  if(t?.backing&&t.back&&!backBuffer)info=L('正在加载伴奏','載入伴奏中','伴奏読込中','Loading backing')
  $('stemStatus').textContent=info
@@ -209,9 +210,38 @@ async function prepareStems(song,entry){
   }
  }finally{separating.delete(uid)}
 }
+// Estimate from the song mix only when separated vocals are unavailable.
+let estimatingBili=false
+const attemptedBiliGuides=new Set()
+const canEstimateBili=song=>song&&!song.loading&&!song.notes?.length&&
+ (song.biliAudio||song.biliMV&&song.id)&&song.duration>0&&song.duration<=600
+async function scheduleBiliGuide(){
+ if(!hostMode||a?.people[0]!==me||!ctx||estimatingBili)return
+ for(const uid of attemptedBiliGuides)if(!a.queue.some(song=>song.uid===uid))attemptedBiliGuides.delete(uid)
+ const song=a.queue.slice(0,2).find(x=>canEstimateBili(x)&&(!a.hasSeparator||x.percent<0)&&!attemptedBiliGuides.has(x.uid))
+ const entry=song&&readyMedia.get(song.uid)
+ if(!entry)return
+ attemptedBiliGuides.add(song.uid)
+ estimatingBili=true
+ try{
+  await entry.promise
+  const {signal}=entry.abort
+  signal.throwIfAborted()
+  const response=await fetch(entry.urls[0],{signal})
+  if(!response.ok)return
+  const buffer=await ctx.decodeAudioData(await response.arrayBuffer())
+  if(buffer.duration>600)return
+  const notes=await extract(buffer,()=>{},signal)
+  if(!signal.aborted&&notes.length&&a?.queue.some(x=>x.uid===song.uid))s.emit('estimatedGuide',song.uid,notes)
+ }catch{}finally{
+  estimatingBili=false
+  scheduleBiliGuide()
+ }
+}
 function scheduleStems(){
  if(!hostMode||!a)return
  for(const song of stemWindow())prepareStems(song,readyMedia.get(song.uid))
+ scheduleBiliGuide()
 }
 let backBuffer=null,backNode=null,backAt=0,backOffset=0,backRate=1,backLoading='',monitorGain=null
 function stopBacking(){

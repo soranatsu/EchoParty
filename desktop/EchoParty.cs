@@ -14,13 +14,14 @@ using Microsoft.Web.WebView2.WinForms;
 static class Entry {
  public static string Base=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EchoParty");
  public static string Root,Runtime,Data;
- public static bool Check,CheckVideo;
+ public static bool Check,CheckVideo,CheckBiliAnalysis;
  public static EventWaitHandle Wake;
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool SetDllDirectory(string path);
  [STAThread] static int Main(string[] args){
   CheckVideo=Array.IndexOf(args,"--verify-mv")>=0;
-  Check=CheckVideo||Array.IndexOf(args,"--verify")>=0;
+  CheckBiliAnalysis=Array.IndexOf(args,"--verify-bili-analysis")>=0;
+  Check=CheckVideo||CheckBiliAnalysis||Array.IndexOf(args,"--verify")>=0;
   SetProcessDPIAware();
   Application.EnableVisualStyles();
   Application.SetCompatibleTextRenderingDefault(false);
@@ -192,6 +193,7 @@ class PartyWindow:Form {
    start.EnvironmentVariables.Remove("NODE_OPTIONS");
    start.EnvironmentVariables.Remove("LIVE_CHECK");
    start.EnvironmentVariables.Remove("TESTING");
+   if(Entry.CheckBiliAnalysis)start.EnvironmentVariables.Remove("ECHO_TEST_STEMS");
    start.EnvironmentVariables["PORT"]="3786";start.EnvironmentVariables["TLS_PORT"]="3787";
    if(Entry.Check){start.EnvironmentVariables["TESTING"]="1";start.EnvironmentVariables["PORT"]="15886";start.EnvironmentVariables["TLS_PORT"]="15887";}
    else start.EnvironmentVariables["ECHO_DATA"]=Entry.Data;
@@ -234,6 +236,24 @@ class PartyWindow:Form {
      if(result=="true")break;
     }
     if(result!="true")throw new Exception("练习曲和房间初始化未完成");
+    if(Entry.CheckBiliAnalysis){
+     await core.ExecuteScriptAsync("$('quickAdd').click();$('q').value='BV1JHLUz4EUy';$('bsearch').click()");
+     for(int i=0;i<160;i++){
+      await Task.Delay(200);
+      result=await core.ExecuteScriptAsync("(()=>{const row=document.querySelector('[data-bv=BV1JHLUz4EUy] .primary');if(!row)return false;row.click();return true})()");
+      if(result=="true")break;
+     }
+     if(result!="true")throw new Exception("B站视频点歌入口未就绪");
+     for(int i=0;i<480;i++){
+      await Task.Delay(250);
+      result=await core.ExecuteScriptAsync("Boolean(!a.hasSeparator&&a.queue[1]?.biliAudio==='BV1JHLUz4EUy'&&a.queue[1]?.lrc&&a.queue[1]?.estimatedGuide&&a.queue[1].notes.length>30)");
+      if(result=="true")break;
+     }
+     if(result!="true")throw new Exception("B站自动分析未完成 "+await core.ExecuteScriptAsync("JSON.stringify([a.hasSeparator,a.queue[1]?.biliAudio,a.queue[1]?.lrc?.length,a.queue[1]?.notes?.length,$('jobs').innerText])"));
+     File.WriteAllText(Path.Combine(Entry.Base,"verify.txt"),Build.Id+" Bilibili audio, timed lyrics and automatic fallback notes OK "+await core.ExecuteScriptAsync("a.queue[1].notes.length"));
+     Close();
+     return;
+    }
     ClientSize=new Size(740,540);
     await Task.Delay(400);
     var compact=await core.ExecuteScriptAsync("Boolean(document.querySelector('#controls').getBoundingClientRect().bottom<=innerHeight&&document.querySelector('#quickAdd').offsetWidth>0)");

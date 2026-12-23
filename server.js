@@ -361,6 +361,17 @@ io.on('connection',s=>{
   row.lyricId=Number(words.lyricId)||0;row.cc=['ai','cc'].includes(words.cc)?words.cc:''
   sync(a)
  })
+ s.on('estimatedGuide',(uid,data)=>{
+  if(!a||a.people[0]!==name||!Array.isArray(data))return
+  const song=a.queue.find(row=>row.uid===uid&&!row.loading)
+  if(!song||song.notes?.length||song.suppliedGuide||!(song.biliAudio||song.biliMV&&song.id))return
+  const limit=Math.min(600,song.duration||600)
+  const notes=data.slice(0,4000).filter(n=>Array.isArray(n)&&n.length===3&&n.every(Number.isFinite)&&n[0]>=0&&n[0]<limit&&n[1]>0&&n[1]<60&&n[2]>20&&n[2]<110)
+  if(!notes.length)return
+  song.notes=notes.sort((x,y)=>x[0]-y[0]);song.estimatedGuide=true
+  song.guideVersion=(song.guideVersion||0)+1
+  sync(a)
+ })
  s.on('control',(uid,op,data)=>{
  if(a?.mode!=='ktv')return
  let t=a?.queue[0];if(!t||t.loading||t.uid!==uid||![a.people[0],t.by].includes(name))return

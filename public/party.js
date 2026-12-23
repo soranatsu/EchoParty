@@ -98,7 +98,7 @@ function drawGuide(w,h,clock,notes,wordTime=clock){
  g.restore()
  }
  movingWords(w,h,wordTime,x0,zoom)
- $('legend').textContent=notes.length?(t.demo||t.suppliedGuide?L('标准','標準','ガイド','Guide'):L('参考','參考','AI','AI'))+' '+(target?pitchName(target):'—'):t&&a.hasSeparator&&canSeparate(t)?L('分析中','分析中','解析中','Analyzing'):(t?L('待配音高','未有音高','ガイドなし','No guide'):'—')
+ $('legend').textContent=notes.length?(t.demo||t.suppliedGuide?L('标准','標準','ガイド','Guide'):t.estimatedGuide?L('估计','估計','推定','Estimate'):L('参考','參考','AI','AI'))+' '+(target?pitchName(target):'—'):t&&a.hasSeparator&&canSeparate(t)?L('分析中','分析中','解析中','Analyzing'):(t?L('待配音高','未有音高','ガイドなし','No guide'):'—')
  $('frequency').textContent=(preview?L('试唱','試唱','練習','Practice')+' · ':'')+(actual?(actual<low?'↓ ':actual>high?'↑ ':'')+pitchName(actual)+' · '+Math.round(440*2**((actual-69)/12))+' Hz':L('人声','人聲','歌声','Vocal'))
  $('grade').textContent=delta==null?'':Math.abs(delta)<.35?'✓ '+L('音准','音準','ぴったり','In tune'):(delta>0?'↑ ':'↓ ')+Math.round(Math.abs(delta)*100)+' ¢'
 }
