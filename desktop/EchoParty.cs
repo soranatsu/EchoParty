@@ -14,6 +14,20 @@ using Microsoft.Web.WebView2.WinForms;
 static class Entry {
  public static string Base=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EchoParty");
  public static string Root,Runtime,Data;
+ public static bool Restart;
+ public static readonly string Stage=Application.ExecutablePath+"."+Guid.NewGuid().ToString("N")+".part";
+ public static void ReplaceVerified(string target,string staged,string expected){
+  string backup=target+"."+Guid.NewGuid().ToString("N")+".bak";
+  using(var f=File.Open(staged,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))
+  using(var hash=System.Security.Cryptography.SHA256.Create()){
+   if(f.ReadByte()!=77||f.ReadByte()!=90)throw new InvalidDataException();
+   f.Position=0;
+   if(BitConverter.ToString(hash.ComputeHash(f)).Replace("-","").ToLowerInvariant()!=expected)throw new InvalidDataException();
+   File.Move(target,backup);
+   try{File.Move(staged,target);}
+   catch{File.Move(backup,target);throw;}
+  }
+ }
  public static bool CheckHD,Check,CheckVideo,CheckBiliAnalysis;
  public static EventWaitHandle Wake;
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -59,6 +73,10 @@ static class Entry {
      return Assembly.LoadFrom(Path.Combine(Runtime,name+".dll"));
     };
     Run();
+    if(Restart){
+     one.ReleaseMutex();one.Dispose();Wake.Dispose();
+     Process.Start(new ProcessStartInfo(Application.ExecutablePath){UseShellExecute=false,WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory});
+    }
     return Environment.ExitCode;
    }catch(Exception e){Failure(e.ToString());return 1;}
   }
@@ -150,6 +168,7 @@ class PartyWindow:Form {
    if(server!=null){
     try{if(!server.HasExited){server.StandardInput.WriteLine("STOP");server.StandardInput.Close();server.WaitForExit(1800);}}catch{}
     server.Dispose();
+    try{File.Delete(Entry.Stage);}catch{}
    }
   };
  }
@@ -273,6 +292,7 @@ class PartyWindow:Form {
    };
    string cacheKey=Guid.NewGuid().ToString("N");
    start.EnvironmentVariables["ECHO_VIDEO_KEY"]=cacheKey;
+   start.EnvironmentVariables["ECHO_STAGE_EXE"]=Entry.Stage;
    start.EnvironmentVariables.Remove("NODE_OPTIONS");
    start.EnvironmentVariables.Remove("LIVE_CHECK");
    start.EnvironmentVariables.Remove("TESTING");
@@ -282,7 +302,19 @@ class PartyWindow:Form {
    if(Entry.Check){start.EnvironmentVariables["TESTING"]="1";start.EnvironmentVariables["PORT"]="15886";start.EnvironmentVariables["TLS_PORT"]="15887";}
    else start.EnvironmentVariables["ECHO_DATA"]=Entry.Data;
    server=new Process{StartInfo=start,EnableRaisingEvents=true};
-   server.OutputDataReceived+=(o,e)=>{if(e.Data!=null&&e.Data.StartsWith("READY "))ready.TrySetResult(e.Data);};
+   server.OutputDataReceived+=(o,e)=>{
+    if(e.Data==null)return;
+    if(e.Data.StartsWith("READY "))ready.TrySetResult(e.Data);
+    if(!closing&&!Entry.Check&&System.Text.RegularExpressions.Regex.IsMatch(e.Data,@"^INSTALL [a-f0-9]{64}$")){
+     string digest=e.Data.Substring(8);
+     BeginInvoke(new Action(()=>{
+      if(closing||MessageBox.Show(this,"新版已下载并校验。现在重启会结束当前房间，是否继续？","EchoParty 更新",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+      try{Entry.ReplaceVerified(Application.ExecutablePath,Entry.Stage,digest);}
+      catch{MessageBox.Show(this,"校验或替换失败。请检查目录写入权限，或从 GitHub 下载。");return;}
+      Entry.Restart=true;Close();
+     }));
+    }
+   };
    server.ErrorDataReceived+=(o,e)=>{if(e.Data!=null)diagnostic+=e.Data+"\n";};
    server.Exited+=(o,e)=>{if(!closing)ready.TrySetException(new Exception("本机服务未能启动 "+diagnostic));};
    server.Start();server.BeginOutputReadLine();server.BeginErrorReadLine();

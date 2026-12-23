@@ -196,30 +196,37 @@ function updateMenu(panel){
  box.append(check,download,git,status);panel.append(box)
  function render(){
   if(!box.isConnected){updates.views.delete(render);return}
-  status.textContent=updates.message||'EchoParty · v1.1.4'
+  status.textContent=updates.message||'EchoParty · v1.1.5'
   check.disabled=download.disabled=updates.busy
   download.hidden=!updates.asset?.newer
+  download.textContent=updates.asset?.ready?L('重启并更新','重啟並更新','再起動して更新','Restart and update'):L('下载新版','下載新版','ダウンロード','Download update')
  }
  updates.views.add(render);render()
  const paint=text=>{updates.message=text;for(const fn of updates.views)fn()}
  const request=async(op,body={})=>{
   const res=await fetch('/desktop-update/'+op,{method:'POST',headers:{'x-echo':'update','Content-Type':'application/json'},body:JSON.stringify(body)})
-  if(!res.ok)throw Error()
+  if(!res.ok)throw Error(String(res.status))
   return res
  }
  async function run(task){
   if(updates.busy)return
   updates.busy=true
-  try{await task()}catch{paint(L('更新失败，请重试或前往 GitHub 下载','更新失敗，請重試','更新できません。再試行してください','Update failed. Retry or visit GitHub.'))}
+  try{await task()}catch(e){paint(({'429':'GitHub 请求过多，请稍后再试','422':'当前发布缺少适配的文件或校验值','409':'更新状态已变化，请重新检查','403':'请在本机客户端操作','401':'请重新登录','502':'无法连接 GitHub，请检查网络后重试','hash':'安装包校验失败，请重新下载'})[e.message]||L('更新失败，请重试或前往 GitHub 下载','更新失敗，請重試','更新できません。再試行してください','Update failed. Retry or visit GitHub.'))}
   finally{updates.busy=false;paint(updates.message)}
  }
  check.onclick=()=>run(async()=>{
   updates.asset=null;paint('GitHub …')
   const x=updates.asset=await (await request('check')).json()
   paint('v'+x.current+(x.newer?' → v'+x.version+' · '+Math.ceil(x.size/1048576)+' MiB':' · '+L('已是最新版','已是最新版','最新版です','Up to date')))
+  if(x.ready)paint('v'+x.version+' · 已校验，重启后更新')
+  else if(x.newer&&x.stage)await receive(x)
  })
  download.onclick=()=>run(async()=>{
   const x=updates.asset
+  if(x.ready){await request('install',{name:x.name});return}
+  await receive(x)
+ })
+ async function receive(x){
   paint(x.name+' · 0%')
   const reader=(await request('download',{name:x.name})).body.getReader()
   const bytes=new Uint8Array(x.size)
@@ -232,10 +239,11 @@ function updateMenu(panel){
    if(last!==pct){last=pct;paint(x.name+' · '+pct+'%')}
   }
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('')
-  if(n!==x.size||hash!==x.digest)throw Error()
+  if(n!==x.size||hash!==x.digest)throw Error('hash')
+  if(x.stage){x.ready=true;paint('v'+x.version+' · 已校验，点击重启并更新');return}
   const link=document.createElement('a')
   link.href=URL.createObjectURL(new Blob([bytes]));link.download=x.name
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),120000)
   paint(L('校验通过，请保存文件，结束房间后再打开新版。','校驗通過，請儲存後再開啟新版。','検証済み。保存して終了後に開いてください。','Verified. Save and open after leaving the room.'))
- })
+ }
 }

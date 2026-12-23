@@ -131,4 +131,4 @@ npm ci 恢复依赖，npm run build 重新打包浏览器音高与 AI 模块，n
 
 ## 桌面更新与 macOS
 
-在账号菜单检查 GitHub 更新，下载后校验 SHA-256。请在结束房间后手动切换版本。macOS 请选择 Apple 芯片 arm64 或 Intel x64 的 ZIP，解压后将 EchoParty.app 放到应用程序目录。测试版仅做本地签名，未经 Apple 公证，系统可能阻止启动。未捆绑 Windows 的 AI 分离运行时。
+在账号菜单检查 GitHub 更新，下载后校验 SHA-256。Windows 1.1.5 起发现新版本会自动下载，选择「重启并更新」并确认后才会关闭房间、替换并保留旧版备份。Mac 版下载后请手动切换版本。macOS 请选择 Apple 芯片 arm64 或 Intel x64 的 ZIP，解压后将 EchoParty.app 放到应用程序目录。测试版仅做本地签名，未经 Apple 公证，系统可能阻止启动。未捆绑 Windows 的 AI 分离运行时。

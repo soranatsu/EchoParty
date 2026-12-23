@@ -82,9 +82,9 @@ app.get('/me',(q,r,next)=>{
  }
  next()
 },(q,r)=>r.json({host:remote.local(q),external:remote.external(q),name:user(q),lan:process.env.BIND&&process.env.BIND!=='127.0.0.1'&&['localhost','127.0.0.1'].includes(q.hostname)?ips.filter(i=>process.env.BIND==='0.0.0.0'||process.env.BIND===i).map(i=>'https://'+i+':'+tls):[]}))
+require('./desktop/updates')(app,remote)
 app.use((q,r,n)=>user(q)?n():r.sendStatus(401))
 require('./desktop/video-cache')(app,remote,user,dataDir)
-require('./desktop/updates')(app,remote)
 app.post('/cloud-profile',limit({windowMs:60000,limit:60}),(q,r)=>{
  r.set('Cache-Control','private, no-store')
  const name=user(q),guest=name.includes('·')
@@ -129,7 +129,7 @@ app.get('/cloud-lists/:kind/:id',limit({windowMs:60000,limit:40}),async(q,r)=>{
    const details=await get(net+'song/detail?ids=['+missing.join(',')+']').catch(()=>({}))
    for(const song of details.songs||[])if(song)byId.set(song.id,song)
   }
-  const items=page.map(n=>byId.get(n)).filter(Boolean).map(x=>({id:x.id,title:cut(x.name,120),artist:cut((x.artists||x.ar||[]).map(a=>a.name).join(' / '),100),duration:(x.duration||x.dt||0)/1000,pic:artUrl((x.album||x.al)?.picUrl)}))
+  const items=page.map(n=>byId.get(n)).filter(Boolean).map(x=>({id:x.id,title:cut(x.name,120),artist:cut((x.artists||x.ar||[]).map(a=>a.name).join(' / '),100),duration:(x.duration||x.dt||0)/1000,mvid:x.mvid||x.mv||0,pic:artUrl((x.album||x.al)?.picUrl)}))
   r.json({title:cut(d.name,100),items,total:d.trackCount||ids.length,more:offset+50<ids.length,next:offset+50})
  }catch{r.status(404).json({items:[]})}
 })
@@ -138,7 +138,7 @@ app.get('/find',limit({windowMs:60000,limit:50}),async(q,r)=>{
  try{
  if(bv){let d=(await get('https://api.bilibili.com/x/web-interface/view?bvid='+bv)).data;return r.json([{title:d?.title||bv,artist:d?.owner?.name||'Bilibili',bv,duration:d?.duration||0}])}
  let d=id?await get(net+'song/detail?ids=['+id+']'):(await get(net+'search/get?s='+encodeURIComponent(s)+'&type='+(q.query.lyric==='1'?1006:1)+'&limit=12')).result
- r.json((d?.songs||[]).map(a=>({title:a.name,artist:a.artists.map(b=>b.name).join(' / '),duration:a.duration/1000,id:a.id,pic:artUrl(a.album?.picUrl)})))
+ r.json((d?.songs||[]).map(a=>({title:a.name,artist:a.artists.map(b=>b.name).join(' / '),duration:a.duration/1000,mvid:a.mvid||a.mv||0,id:a.id,pic:artUrl(a.album?.picUrl)})))
  }catch{r.json(bv?[{bv,title:bv,artist:'Bilibili'}]:[])}
 })
 app.get('/videos',limit({windowMs:60000,limit:50}),async(q,r)=>{
@@ -172,6 +172,20 @@ app.get('/lyrics/:id',async(q,r)=>{try{if(/^\d+$/.test(q.params.id)){
  if(q.query.reading)return r.json({lrc,reading:lyrics.romalrc?.lyric||''})
  return r.type('text/plain').send(lrc)
  }}catch{}r.end()})
+app.get('/net-mv/:id',limit({windowMs:60000,limit:40}),async(q,r)=>{
+ if(!/^\d{1,14}$/.test(q.params.id))return r.sendStatus(400)
+ r.set('Cache-Control','no-store')
+ try{r.json(await netVideo(q.params.id,get))}catch{r.sendStatus(503)}
+})
+async function netVideo(id,get){
+ const root='https://music.163.com/api/'
+ const [meta,media]=await Promise.all([get(root+'mv/detail?id='+id+'&type=mp4'),get(root+'song/enhance/play/mv/url?id='+id+'&r=1080')])
+ if(!media.data?.url||String(meta.data?.id)!==id||String(media.data.id)!==id)return {}
+ const u=new URL(media.data.url)
+ if(!['http:','https:'].includes(u.protocol)||u.port||u.username||u.password||!/\.(?:vod\.126\.net|music\.126\.net)$/.test(u.hostname))return {}
+ u.protocol='https:'
+ return {url:u.href,title:meta.data.name,duration:meta.data.duration/1000,quality:media.data.r,size:media.data.size}
+}
 app.get('/music/:id',async(q,r)=>{
  if(!/^\d+$/.test(q.params.id))return r.sendStatus(400)
  try{let a=await fetch('https://music.163.com/song/media/outer/url?id='+q.params.id+'.mp3',{headers:q.headers.range?{range:q.headers.range}:{},signal:AbortSignal.timeout(90000)})

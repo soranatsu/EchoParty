@@ -2,6 +2,7 @@ function songSource(song){
  if(!song)return ''
  const net=L('网易云音乐','網易雲音樂','NetEase','NetEase')
  const source=song.demo?L('内置练习曲','練習曲','練習曲','Practice'):song.bv?'Bilibili':song.biliAudio?'Bilibili':song.id?net:song.fromNet?net+L('缓存','快取',' 保存済み',' cache'):song.file?(song.video?L('本地视频','本機影片','動画','Local video'):L('本地音频','本機音訊','音声','Local audio')):song.loading?L('准备中','準備中','準備中','Preparing'):''
+ if(song.video&&song.fromNet)return net+' · MV'
  return source+(song.biliMV?song.biliAudio===song.biliMV?' · MV':' · Bilibili MV':song.mv?L(' · 本地 MV',' · 本機 MV',' · ローカル MV',' · Local MV'):'')
 }
 function songRelevance(item,raw,artist='',duration=0){

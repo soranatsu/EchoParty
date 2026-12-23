@@ -80,12 +80,21 @@ module.exports=({app,io,rooms,tracks,user,remote,audioDir,key})=>{
  function start(j,secondary){
   if(secondary)background=j;else main=j
   update(j,Math.max(1,j.percent),secondary?'cpu':'main')
-  run(j,secondary).catch(()=>{
+  j.failure=null
+  run(j,secondary).catch(error=>{
+   if(!j.stopped&&j.failure==='gpu'&&!j.cpuRetry){
+    j.cpuRetry=true;j.retried=true;j.ready=false;j.proc=null
+    update(j,1,'queued')
+    return
+   }
    if(!j.stopped&&secondary&&!j.retried){
     // A failed speculative CPU pass may retry in the primary worker.
     j.retried=true;j.proc=null;j.ready=false
     update(j,1,'queued')
-   }else if(!j.stopped)update(j,-1,'failed')
+   }else if(!j.stopped){
+    const reason=['ENOSPC','EDQUOT'].includes(error.code)?'disk':j.failure||'failed'
+    update(j,-1,reason)
+   }
   }).finally(()=>{
    if(main===j)main=null
    if(background===j)background=null
@@ -95,12 +104,20 @@ module.exports=({app,io,rooms,tracks,user,remote,audioDir,key})=>{
  }
  async function run(j,secondary){
   const env={...process.env}
+  if(j.cpuRetry)env.CUDA_VISIBLE_DEVICES='-1'
   if(secondary)Object.assign(env,{OMP_NUM_THREADS:'2',MKL_NUM_THREADS:'2',OPENBLAS_NUM_THREADS:'2',NUMBA_NUM_THREADS:'2',NUMEXPR_NUM_THREADS:'2'})
   const proc=j.proc=spawn(exe,['-u',path.join(__dirname,'vocals.py'),j.dir,secondary?'cpu':'main'],{cwd:root,windowsHide:true,env,timeout:1200000})
   if(secondary)priority(proc,os.constants.priority.PRIORITY_BELOW_NORMAL)
   proc.stdin.end()
   if(process.env.TESTING&&process.env.ECHO_STEM_DEBUG)proc.stderr.pipe(process.stderr,{end:false})
-  else proc.stderr.resume()
+  proc.stderr.on('data',chunk=>{
+   // Only retain a category. Never log media paths or stderr.
+   const message=chunk.toString()
+   if(/no space left|disk full|errno 28/i.test(message))j.failure='disk'
+   else if(/cuda error|cuda out of memory|cudnn_status|cublas_status|CUDA-capable device/i.test(message))j.failure='gpu'
+   else if(!j.failure&&/invalid data found|matches no streams|moov atom not found|error opening input/i.test(message))j.failure='decode'
+   else if(!j.failure&&/ModuleNotFoundError|ImportError|No such file or directory/i.test(message))j.failure='model'
+  })
   require('readline').createInterface({input:proc.stdout}).on('line',line=>{
    if(j.stopped)return
    if(line.startsWith('PCT ')){

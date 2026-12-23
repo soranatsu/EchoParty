@@ -109,7 +109,7 @@ function openLists(addr,bind=false){
    }
    if(listMode){
     const pair=document.createElement('button'),wrap=document.createElement('div')
-    pair.className='pairMV';pair.textContent=L('配 MV','配 MV','MV 選択','Pair MV')
+    pair.className='pairMV';pair.textContent=item.mvid?'网易云 MV':L('配 MV','配 MV','MV 選択','Pair MV')
     pair.onclick=()=>chooseNetMV(item)
     wrap.className='cloudTrack';wrap.append(row,pair);items.append(wrap)
    }else items.append(row)

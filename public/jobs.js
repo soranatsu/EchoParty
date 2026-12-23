@@ -1,6 +1,25 @@
 async function prepareSong(x,opts,fb,signal){
  let {file,stem,visual,lrc,ai,keep,matched,bvSelect}=opts
  const song={...x}
+ if(x.id&&x.mvid&&!file&&!visual&&!bvSelect&&!matched){
+  try{
+   fb.textContent='网易云 MV …'
+   const stop=AbortSignal.any([signal,AbortSignal.timeout(90000)])
+   const info=await (await fetch('/net-mv/'+x.mvid,{signal:stop})).json()
+   if(!info.url||info.size>300000000||!opts.official&&Math.abs(info.duration-x.duration)>5)throw Error()
+   const response=await fetch(info.url,{signal:stop,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'})
+   if(!response.ok||Number(response.headers.get('content-length'))>300000000)throw Error()
+   const clip=await response.blob()
+   if(!clip.size||clip.size>300000000||info.size&&clip.size!==info.size)throw Error()
+   const video=new File([clip],'NetEase-MV.mp4',{type:'video/mp4'})
+   const seconds=await durationOf(video)
+   if(!(seconds>0)||Math.abs(seconds-info.duration)>3)throw Error()
+   file=video;song.video=true;song.fromNet=true;bvSelect={value:''}
+  }catch{
+   signal.throwIfAborted()
+   if(opts.official)throw Error(L('网易云 MV 不可用，请改选 B 站或纯音频','網易雲 MV 暫不可用','NetEase MV を取得できません','NetEase MV unavailable. Try Bilibili or audio only.'))
+  }
+ }
  const meta=x.id?Promise.all([
  !lrc&&!x.lrc?getWords(x.id,signal).then(words=>Object.assign(song,words).lrc).catch(()=>''):'',
  matched||(!bvSelect?matchingVideos(x):null),

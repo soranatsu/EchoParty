@@ -147,7 +147,7 @@ function paintStatus(){
  if(t?.bv)info=L('B 站播放器 · 配对音频可分离人声','B站 · 配對音訊可分離人聲','音声を追加して解析','Add matching audio to separate vocals')
  else if(t&&!hasMix){
  info=t.lane==='queued'?L('等待分析','等候分析','解析待ち','Waiting for analysis'):t.percent>0?L('正在分离人声','分離人聲中','ボーカル分離中','Separating vocals')+'  '+t.percent+'%':
- t.percent===-1?L('分离失败 · 点伴奏重试','分離失敗 · 按伴奏重試','分離失敗 · 再試行','Separation failed · retry'):
+ t.percent===-1?({gpu:'显卡分离失败 · 点伴奏重试',disk:'分离空间不足 · 请检查磁盘',model:'分离组件缺失 · 请检查模型',decode:'无法解码音轨 · 请更换音源',media:'音源未加载 · 点伴奏重试'}[t.lane]||L('分离失败 · 点伴奏重试','分離失敗 · 按伴奏重試','分離失敗 · 再試行','Separation failed · retry')):
  (!a.hasSeparator||t.percent===-2)?L('点伴奏可配对本地文件','按伴奏配對檔案','伴奏ファイルを追加','Tap Backing to add a track'):
  L('准备分析人声','準備分析人聲','解析準備中','Preparing analysis')
  }else if(t){
@@ -206,7 +206,7 @@ async function prepareStems(song,entry){
   if(entry.abort.signal.aborted)return
   const current=(a?.lineup||[]).find(q=>q.uid===uid)
   if(current&&!current.back){
-   current.percent=e.message==='501'?-2:-1;stemRow(current)
+   current.percent=e.message==='501'?-2:-1;current.lane=e.message==='media'?'media':'failed';stemRow(current)
    if(t===current)renderDeck()
   }
  }finally{separating.delete(uid)}
