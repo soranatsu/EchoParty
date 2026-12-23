@@ -1,6 +1,6 @@
 """Build in a fresh, public-source checkout on a native Mac."""
 from pathlib import Path
-import hashlib, json, platform, plistlib, shutil, subprocess, tempfile
+import sys, hashlib, json, platform, plistlib, shutil, subprocess, tempfile
 def run(*args):
     subprocess.run(args,check=True)
 def fetch(url,sha,name):
@@ -9,6 +9,8 @@ def fetch(url,sha,name):
         raise RuntimeError('Archive checksum mismatch')
 if platform.system()!='Darwin': raise RuntimeError('macOS required')
 arch='arm64' if platform.machine()=='arm64' else 'x64'
+native=arch
+if sys.argv[1:]==['--arm64']: arch='arm64'
 sha,cf,cfsha={
  'arm64':('4b70082b29acbb746d1a0d4f20290ca7f988f2c07a29a2082b2b3b88bac79b1e','arm64','9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3'),
  'x64':('5f24b6b10fdc4c40ca1ff4927cc4f7f29a3743f63230a4970d10c282f5b8ab2f','amd64','f64432dc7b116f78f70853900cc2bb2fd8bc2d9b38acd704b23dcdce2cacfa97')
@@ -30,7 +32,13 @@ clock=Path('desktop/frame-clock.js').read_text().replace("'__HOST__'","config.ho
 (js/'preload.cjs').write_text(Path('desktop/mac/preload.cjs').read_text().replace('// FRAME_CLOCK',';\n'+clock))
 run('node','--check',js/'preload.cjs')
 for f in root.glob('LICENSE*'):shutil.copy(f,res)
-shutil.copy(shutil.which('node'),res/'node')
+if arch==native:
+    shutil.copy(shutil.which('node'),res/'node')
+else:
+    base='node-v24.19.0-darwin-arm64'
+    fetch('https://nodejs.org/dist/v24.19.0/'+base+'.tar.gz','8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d',root/'node.tar.gz')
+    run('tar','xzf',root/'node.tar.gz','-C',root,base+'/bin/node')
+    shutil.copy(root/base/'bin/node',res/'node')
 shutil.copy('desktop/runtime/Node-LICENSE.txt',res)
 svc=res/'service'
 (svc/'desktop').mkdir(parents=True)
@@ -56,7 +64,12 @@ for binary in [bin/'cloudflared',res/'node']:
 run('codesign','--force','--deep','--sign','-',app)
 run('codesign','--verify','--deep','--strict',app)
 assert hashlib.sha256((bin/'cloudflared').read_bytes()).hexdigest()==(bin/'cloudflared.sha256').read_text()
-subprocess.run([contents/'MacOS/EchoParty','--verify'],check=True,timeout=100)
+for exe in [contents/'MacOS/EchoParty',res/'node',bin/'cloudflared']:
+    run('lipo',exe,'-verify_arch','arm64' if arch=='arm64' else 'x86_64')
+if arch==native:
+    subprocess.run([contents/'MacOS/EchoParty','--verify'],check=True,timeout=100)
+else:
+    print('Cross-packaged arm64. Architecture and signature checked only.')
 out=Path('release')
 out.mkdir(exist_ok=True)
 run('ditto','-c','-k','--keepParent',app,out/f'EchoParty-v{version}-macOS-{arch}.zip')
