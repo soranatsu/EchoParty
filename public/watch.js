@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
-$('lang').selectedIndex=Number(localStorage.lang||0)
-const L=(...values)=>values[$('lang').selectedIndex]||values[0],icon=n=>'<i data-lucide="'+n+'"></i>',label=(n,v)=>icon(n)+'<span>'+v+'</span>',icons=()=>lucide.createIcons({icons:lucide.icons})
+$('lang').value=['2','3'].includes(localStorage.lang)?localStorage.lang:'0'
+const L=(...values)=>values[$('lang').value]||values[0],icon=n=>'<i data-lucide="'+n+'"></i>',label=(n,v)=>icon(n)+'<span>'+v+'</span>',icons=()=>lucide.createIcons({icons:lucide.icons})
 const dialog=document.querySelector('dialog'),body=$('body'),movie=$('movie'),screenBox=$('screen'),seek=$('seek')
 let me,s,a,t,playing=false,lan=[],localFile=null,localUid='',objectUrl='',lastOSD,lastWake,bridge=null,blocked=false,drag=false,filmError='',activated=false,frameAt=0
 let chatFly=localStorage.fly!=='off',biliFly=localStorage.biliFly==='on',lane=0
@@ -303,7 +303,7 @@ function initControls(){
  $('message').placeholder=L('说点什么吧…','講兩句啦…','メッセージ…','Say something…')
  $('ktv').onclick=()=>switchHall('')
  $('ktv').hidden=externalGuest
- $('lang').onchange=()=>{localStorage.lang=$('lang').selectedIndex;top.location.reload()}
+ $('lang').onchange=()=>{localStorage.lang=$('lang').value;top.location.reload()}
  btn('invite','user-round-plus',externalGuest?L('邀请','邀請','招待','Invite'):L('局域网邀请','區網邀請','LAN 招待','LAN invite'),inviteLocal)
  $('invite').hidden=externalGuest&&!sessionStorage.share
  btn('bili','search',L('搜 B 站视频','搜 B 站影片','動画を検索','Search videos'),openBili)

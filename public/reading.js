@@ -102,13 +102,46 @@ function displayRuby(text,reading){
  }
  return parts
 }
+// Per-viewer song preference. Keep the room lyric text and timing unchanged.
+let cantoneseKey='',cantoneseOn=false
+function syncCantonese(){
+ const key=t&&!t.demo?'echoJyut:'+(t.id||t.biliAudio||t.bv||t.lyricId||[t.title,t.artist].join('|')):''
+ if(key!==cantoneseKey){
+  cantoneseKey=key
+  const saved=key&&localStorage.getItem(key)
+  cantoneseOn=!!key&&(saved==null?/粤语|粵語|廣東話|广东话|cantonese/i.test(t.title):saved==='on')
+  albumRow=null
+ }
+ const button=$('cantoneseSong')
+ if(button){
+  button.setAttribute('aria-pressed',String(cantoneseOn))
+  button.textContent=L('粤语注音','粵語注音','広東語読み','Jyutping')+(cantoneseOn?' ✓':'')
+ }
+}
+function toggleCantonese(){
+ if(!cantoneseKey)return
+ cantoneseOn=!cantoneseOn
+ localStorage.setItem(cantoneseKey,cantoneseOn?'on':'off')
+ albumRow=null
+ syncCantonese()
+}
+function cantoneseRuby(text){
+ const result=[]
+ let i=0
+ for(const [word,sound] of ToJyutping.getJyutpingList(text)){
+  const width=Array.from(word).length
+  if(sound&&/\p{Script=Han}/u.test(word))result.push({i,width,sound})
+  i+=width
+ }
+ return result
+}
 function annotateRow(row,text,reading){
  if(row.id==='next'){
   const nodes=Array.from(text,ch=>{const span=document.createElement('span');span.textContent=ch;return span})
   row.replaceChildren(...nodes)
  }
  for(const ch of row.children)if(ch.hasAttribute('data-sound'))ch.removeAttribute('data-sound')
- for(const {i,sound,width} of displayRuby(text,reading)){
+ for(const {i,sound,width} of (cantoneseOn?cantoneseRuby(text):displayRuby(text,reading))){
   const ch=row.children[i]
   if(!ch||!sound)continue
   ch.dataset.sound=sound

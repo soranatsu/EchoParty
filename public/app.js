@@ -1,6 +1,6 @@
-const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),icon=n=>'<i data-lucide="'+n+'"></i>',icons=()=>lucide.createIcons({icons:lucide.icons}),lang=+$('lang').selectedIndex
-$('lang').selectedIndex=Number(localStorage.lang||0)
-const L=(...a)=>a[$('lang').selectedIndex]||a[0],label=(ic,t)=>icon(ic)+'<span>'+esc(t)+'</span>',dialog=document.querySelector('dialog'),body=$('body'),time=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),icon=n=>'<i data-lucide="'+n+'"></i>',icons=()=>lucide.createIcons({icons:lucide.icons}),lang=+$('lang').value
+$('lang').value=['2','3'].includes(localStorage.lang)?localStorage.lang:'0'
+const L=(...a)=>a[$('lang').value]||a[0],label=(ic,t)=>icon(ic)+'<span>'+esc(t)+'</span>',dialog=document.querySelector('dialog'),body=$('body'),time=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
 const get=async url=>(await fetch(url)).json(),post=(url,obj)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)})
 let clip=[],me,lan,s,a,t,ctx,guide,playing=false,base=0,when=0,lines=[],toastTimer,stream,processor,input,rec,voiceTime=0,trace=[],p=0,stats=[],lastSample=-1,autoDemo=false
 let offset=0,recordBus=null
@@ -21,7 +21,7 @@ const verses=[
 ['今晚星光咁好睇','一齊唱到天光啦','沿住海邊吹吓風','呢首歌唱畀你聽'],
 ['夜空に響く','君のメロディー','星を数えて','朝が来るまで'],
 ['Let the stars fall on our skin','Let our voices ride the waves','Till the city wakes again','Sing it one more time with me']
-][$('lang').selectedIndex]
+][$('lang').value]
 function demo(){s.emit('add',{title:demoTitle,artist:demoArtist,demo:true,duration:40})}
 function toast(x){let box=$('toast');(dialog.open?dialog:document.body).append(box);box.textContent=x;clearTimeout(toastTimer);toastTimer=setTimeout(()=>box.textContent='',4200)}
 function modal(h,html){$('heading').textContent=h;body.innerHTML=html;if(!dialog.open)dialog.showModal();icons()}
@@ -50,7 +50,7 @@ function replaceMic(next){
 }
 async function init(){
  soundDevices.init({player:music,current:()=>stream,context:()=>ctx,stop:stopMic,replace:replaceMic,changed:voiceTiming.refresh})
- initLayout();videoSurface();skyline($('sky'));$('panel').title=L('队列与聊天','隊列同傾偈','予約とチャット','Queue and chat');$('quickAdd').title=add;$('lang').onchange=()=>{localStorage.lang=$('lang').selectedIndex;top.location.reload()}
+ initLayout();videoSurface();skyline($('sky'));$('panel').title=L('队列与聊天','隊列同傾偈','予約とチャット','Queue and chat');$('quickAdd').title=add;$('lang').onchange=()=>{localStorage.lang=$('lang').value;top.location.reload()}
  $('room').textContent=L('午夜 KTV','午夜 KTV','ミッドナイト','Midnight Club')
  $('chatTitle').textContent=L('聊天','傾偈','チャット','Chat')
  $('message').placeholder=L('说点什么吧…','講兩句啦…','メッセージ…','Say something…')

@@ -2,6 +2,10 @@ name: macOS
 on:
   workflow_dispatch:
     inputs:
+      build_only:
+        description: Keep packages in Actions for manual release review
+        type: boolean
+        default: false
       intel_only:
         description: Cross-package arm64 on Intel when Apple Silicon runners are unavailable
         type: boolean
@@ -37,7 +41,7 @@ jobs:
 
   attach:
     needs: app
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.build_only
     runs-on: ubuntu-latest
     permissions:
       contents: write

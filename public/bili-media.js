@@ -1,6 +1,6 @@
 function viewCount(n){
  if(!Number.isSafeInteger(n)||n<0)return '—'
- return n.toLocaleString(['zh-CN','zh-HK','ja-JP','en-US'][$('lang').selectedIndex])
+ return n.toLocaleString(['zh-CN','zh-HK','ja-JP','en-US'][$('lang').value])
 }
 function publishedAt(n){
  if(!Number.isFinite(n)||n<=0)return '—'

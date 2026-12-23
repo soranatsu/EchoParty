@@ -1,5 +1,6 @@
 let albumUid,albumLines,albumRow,readings=new Map()
 function updateAlbum(){
+ syncCantonese()
  const album=!!t&&!$('stage').classList.contains('cinema')
  $('stage').classList.toggle('albumMode',album)
  $('albumSide').hidden=!album
@@ -38,10 +39,13 @@ function paintAlbum(j,tag,clock){
  for(const [id,i] of [['prior2',j-2],['prior',j-1],['following',j+2]])$(id).textContent=clean(i)
  stack.classList.toggle('swap',mode&&!!(j%2))
  stack.classList.toggle('duo',mode&&lines.length>0)
+ if(!mode&&!cantoneseOn){
+  for(const el of stack.querySelectorAll('[data-sound]'))el.removeAttribute('data-sound')
+ }
  if(!mode||!lines.length){
   for(const id of ['line','next']){$(id).classList.remove('withKana');$(id).scrollLeft=0}
  }
- if(mode&&lines.length){
+ if((mode||cantoneseOn)&&lines.length){
   annotateRow($('line'),clean(j),readings.get(lines[j]?.[0]))
   annotateRow($('next'),clean(j+1),readings.get(lines[j+1]?.[0]))
  }
@@ -67,8 +71,9 @@ function slideAlbumRows(j){
 function initParts(){
  const bar=document.createElement('div')
  bar.id='songParts';bar.hidden=true
- bar.innerHTML='<button id="wordsBtn"></button><button id="notesBtn"></button>'
+ bar.innerHTML='<button id="wordsBtn"></button><button id="notesBtn"></button><button id="cantoneseSong"></button>'
  $('keyBar').after(bar)
+ $('cantoneseSong').onclick=toggleCantonese
  $('wordsBtn').onclick=completeSong
  $('notesBtn').onclick=completeSong
 }

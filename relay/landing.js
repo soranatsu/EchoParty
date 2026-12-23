@@ -27,21 +27,21 @@ button:hover{filter:brightness(1.15)}button:disabled{opacity:.55;cursor:wait}
 #notice{min-height:3.3em;font-size:14px;margin-top:15px;color:#ffb1c8}#back{background:transparent;color:#eabfea}
 footer{font-size:13px;justify-content:center;color:#9486a9}
 </style></head>
-<body><header><strong><span class="logo"><i></i><i></i><i></i><i></i></span>EchoParty</strong><select id="language" aria-label="Language"><option>简体中文</option><option>廣東話</option><option>日本語</option><option>English</option></select></header>
+<body><header><strong><span class="logo"><i></i><i></i><i></i><i></i></span>EchoParty</strong><select id="language" aria-label="Language"><option value="0">简体中文</option><option value="2">日本語</option><option value="3">English</option></select></header>
 <main><div id="art" aria-hidden="true"></div><h1></h1><p id="hint"></p>
 <form><label><div id="slots" aria-hidden="true"></div><input type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" required></label><button type="submit" id="join"></button></form>
 <button id="back" hidden></button><p role="status" id="notice"></p></main><footer></footer>
 <script>
 const $=q=>document.querySelector(q),input=$('input'),lang=$('select'),form=$('form'),notice=$('#notice')
-const L=(...t)=>t[lang.selectedIndex]||t[0]
+const L=(...t)=>t[lang.value]||t[0]
 let ticket=location.pathname.startsWith('/join')&&/^[a-f0-9]{48}$/.test(location.hash.slice(1))?location.hash.slice(1):'',pending=false,timer,rev=0
-try{lang.selectedIndex=Number(localStorage.lang||0)}catch{}
+try{lang.value=['2','3'].includes(localStorage.lang)?localStorage.lang:'0'}catch{}
 const heights=[8,16,11,29,17,40,23,12,49,70,42,28,61,95,71,35,50,84,56,24,12,41,65,33,24,39,20,13,17,9,5]
 heights.forEach((h,i)=>{const bar=document.createElement('i');bar.style.cssText='--size:'+h+'%;--opacity:'+(1-Math.abs(i-15)/19)+';--lag:-'+i*.13+'s';$('#art').append(bar)})
 const boxes=Array.from({length:6},()=>$('#slots').appendChild(document.createElement('span')))
 function fill(){input.value=input.value.replace(/\D/g,'');boxes.forEach((b,i)=>{b.textContent=input.value[i]||'';b.className=i===input.value.length?'current':''})}
 function render(){
- document.documentElement.lang=['zh-CN','zh-HK','ja','en'][lang.selectedIndex]
+ document.documentElement.lang=['zh-CN','zh-HK','ja','en'][lang.value]
  document.body.classList.toggle('waiting',!!ticket)
  $('h1').textContent=ticket?L('正在找朋友的房间','搵緊朋友間房','ルームを探しています','Finding your room'):L('加入朋友的房间','加入朋友間房','友達のルームに入る','Join your friends')
  $('#hint').textContent=ticket?L('房主开房后会自动进入，保持此页打开即可。','房主開房就會自動加入。','このまま待つと自動で入室します。','Leave this tab open to join when your host is ready.'):L('输入六位房间号，最后一位填好就进房。','輸入六位房號，即刻入房。','6桁の番号を入力すると自動で参加します。','Enter the six-digit room number to join automatically.')
@@ -73,6 +73,6 @@ async function enter(){
 input.oninput=()=>{rev++;pending=false;$('#join').disabled=false;notice.textContent='';fill();if(input.value.length===6)enter()}
 form.onsubmit=e=>{e.preventDefault();enter()}
 $('#back').onclick=()=>location.replace('/')
-lang.onchange=()=>{try{localStorage.lang=lang.selectedIndex}catch{}render()}
+lang.onchange=()=>{try{localStorage.lang=lang.value}catch{}render()}
 render();if(ticket)enter()
 </script></body></html>`

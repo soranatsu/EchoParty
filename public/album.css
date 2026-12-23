@@ -53,8 +53,8 @@
 }
 #stage.cinema #lyric .duo :is(#line,#next).withKana{padding-top:.49em}
 #stage.cinema #lyric .duo #next{color:white}
-.duo [data-sound]{position:relative;display:inline-block}
-.duo [data-sound]:before{
+#wordStack [data-sound]{position:relative;display:inline-block}
+#wordStack [data-sound]:before{
  content:attr(data-sound);position:absolute;left:calc(var(--group)*50%);bottom:99%;transform:translateX(-50%);
  font:650 var(--rubySize)/1.16 'Segoe UI',sans-serif;letter-spacing:0;-webkit-text-stroke:0;white-space:nowrap;
  background:linear-gradient(to right,var(--lyric-ink,#54baff) var(--lit,0%),white var(--lit,0%));background-clip:text;color:transparent
@@ -68,7 +68,9 @@
 @container(max-width:500px) and (min-height:430px){
  #stage.cinema #lyric .duo :is(#line,#next),#stage.cinema #lyric .duo #line.dense{font-size:6.1cqw}
 }
-#songParts{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+#stage.albumMode #lyric #wordStack :is(#line,#next).withKana{padding-top:.51em}
+#deck #songParts #cantoneseSong[aria-pressed=true]{background:#143a40;color:#82ffde;box-shadow:inset 0 0 0 1px #62ebd688}
+#songParts{display:grid;grid-template-columns:1fr 1fr auto;gap:5px}
 #deck #songParts button{min-width:0;padding:4px;font-size:12px;background:#7fe8db0c;color:#99ebdf}
 #deck #songParts .missing{color:#ffbd91;background:#ffae710d}
 #findWords{display:flex;align-items:center;gap:8px}
