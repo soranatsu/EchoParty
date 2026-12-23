@@ -52,7 +52,7 @@ function songVideoSearch(box,query,{select,artist='',duration=0}={}){
    details.append(title,up,published,plays)
    if(!select){
     const hint=document.createElement('small')
-    hint.textContent=L('点歌自动配词','點歌自動配詞','歌詞を自動検索','Auto-match lyrics')
+    hint.textContent=L('先选歌词，再加入队列','先揀歌詞，再加入隊列','歌詞を選んでから予約','Choose lyrics before queuing')
     hint.style.color='#83e7d1';details.append(hint)
    }
    const actions=document.createElement('div');actions.className='songVideoOps'
@@ -62,16 +62,9 @@ function songVideoSearch(box,query,{select,artist='',duration=0}={}){
    b.onclick=()=>{
     if(select)return select(item.bv)
     const song={bv:item.bv,title:item.title,artist:item.author,duration:item.duration,pic:item.pic,searchTitle:original}
-    enqueue(song.title,(fb,signal)=>prepareSong(song,{},fb,signal))
+    matchBili(song)
    }
    actions.append(b)
-   if(!select){
-    const pair=document.createElement('button');pair.type='button'
-    pair.textContent=L('手动选词','手動揀詞','歌詞を指定','Pick lyrics')
-    pair.title=L('匹配网易云歌词或配对本地音频','配歌詞或本機音訊','歌詞と音声を選択','Match lyrics or pair local audio')
-    pair.onclick=()=>matchBili({bv:item.bv,title:item.title,artist:item.author,duration:item.duration,pic:item.pic,searchTitle:original})
-    actions.append(pair)
-   }
    row.append(coverArt(item,true),details,actions);list.append(row)
   }
   load.hidden=!more;load.disabled=false;load.textContent=L('加载更多','載入更多','もっと見る','Load more')

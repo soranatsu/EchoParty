@@ -149,3 +149,18 @@ dialog:has(.sortBili){width:min(94%,785px)}
 #cloudBinding #unbindCloud{color:#dfc7d8;flex:none}
 #cloudBinding button:hover{background:#ffffff12}
 #cloudNav{flex-wrap:wrap;gap:6px}
+
+#lyricPick{display:grid;gap:9px;min-width:0;grid-template-columns:minmax(0,1fr)}
+#lyricPick .pickSource{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#pickMeta{color:#c7bfd9}
+#lyricPick #match{display:grid;gap:6px}
+#lyricPick #match .row,.pickActions{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#lyricPick #matches{max-height:min(32dvh,290px);overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+#lyricPick #matches button{margin:2px 0;width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;border:1px solid transparent;gap:10px;padding:10px 12px}
+#lyricPick #matches button[aria-pressed=true]{border-color:#ff67a8;background:#ff52881c;color:#ff9bc7}
+#lyricPick #matches .grow{min-width:0}
+#lyricPick #matches strong,#lyricPick #matches small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#lyricPick #matches small{font-weight:400;color:#c7bfd9}
+#pickPreview{white-space:pre-line;line-height:1.55;color:#ffda87;font-size:14px;max-height:4.65em;overflow:auto}
+#lyricPick .pickActions button{margin:0;padding:11px;flex:1 1 auto;font-size:14px}
+#lyricPick #pickLocal{background:transparent;color:#c7bfd9;font-size:13px;padding:5px}

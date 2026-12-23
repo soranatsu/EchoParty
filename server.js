@@ -351,7 +351,8 @@ io.on('connection',s=>{
  if(!t.bv&&!t.video&&!t.mv&&/^BV[\da-zA-Z]{10}$/.test(String(obj.biliMV)))t.biliMV=String(obj.biliMV)
  if(obj.vocalGuide===true&&Array.isArray(obj.notes))t.notes=obj.notes.slice(0,6000).filter(n=>Array.isArray(n)&&n.length===3&&n.every(Number.isFinite)&&n[2]>20&&n[2]<110)
  t.suppliedGuide=!!t.notes?.length
- if(obj.autoWords&&obj.ticket&&!t.lrc)t.autoWords=true
+ if(obj.skipLyrics===true&&!t.lrc)t.skipLyrics=true
+ else if(obj.autoWords&&obj.ticket&&!t.lrc)t.autoWords=true
  if(index<0)a.queue.push(t)
  else{t.uid=obj.ticket;a.queue[index]=t}
  sync(a);reply(true)

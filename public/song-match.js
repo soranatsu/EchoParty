@@ -64,13 +64,13 @@ async function autoWords(song,signal){
 }
 async function videoMaterials(song,fb,signal,manual){
  const timed=AbortSignal.any([signal,AbortSignal.timeout(13500)])
- const words=manual||song.lrc?Promise.resolve({}):autoWords(song,timed).catch(()=>({}))
+ const words=manual||song.skipLyrics||song.lrc?Promise.resolve({}):autoWords(song,timed).catch(()=>({}))
  const audio=song.bv&&!song.onlyVideo&&!manual
   ?fetch('/bili-audio/'+song.bv,{method:'POST',headers:{'x-echo':'song'},signal:AbortSignal.any([signal,AbortSignal.timeout(song.duration>1200?58000:23000)])}).then(r=>r.ok?r.json():null).catch(()=>null):null
  const track=await audio
  // When audio is already playable, finish slow lyric lookups behind the queue.
  const {match,...lyrics}=await (track?.file||!song.bv?Promise.race([words,new Promise(resolve=>setTimeout(()=>resolve({}),1800))]):words)
- if(!lyrics.lrc&&!song.lrc&&!manual){
+ if(!lyrics.lrc&&!song.lrc&&!song.skipLyrics&&!manual){
   const bv=song.bv
   pendingWords.set(song,words.then(async ({match,...data})=>{
    if(data.lrc||!bv||signal.aborted)return data

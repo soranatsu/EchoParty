@@ -58,6 +58,7 @@ function addBiliLogin(panel){
  }
  group.append(login,hint)
  if(top.chrome?.webview){
+  login.textContent=L('B 站高清登录 / 管理','B 站高清登入 / 管理','Bilibili HD ログイン','Bilibili HD sign-in')
   const best=document.createElement('button')
   best.type='button';best.id='preferHD'
   const render=()=>{
@@ -83,7 +84,7 @@ function addBiliLogin(panel){
    if(engine.isConnected)engine.textContent=L('设置已保存','設定已儲存','保存しました','Saved')
   }
   if($('ktv')?a?.film?.bv:t?.biliMV||t?.bv)group.append(engine)
-  hint.textContent=L('两厅共用本机 B 站登录。默认优先 1080P，高清优先选最高可用档。开启 B 站弹幕时使用官方播放器。','兩廳共用登入。開啟 B 站彈幕會用官方播放器。','両モードでログインを共有。弾幕は公式プレイヤーで再生します。','Shared sign-in. Bilibili comments use the official player.')
+  hint.textContent=L('首次在此登录一次，KTV 和观影厅共用这台电脑的 B 站会话，重启后沿用。过期或换号时再登录。开启 B 站弹幕时使用官方播放器。','兩廳共用登入。開啟 B 站彈幕會用官方播放器。','両モードでログインを共有。弾幕は公式プレイヤーで再生します。','Shared sign-in. Bilibili comments use the official player.')
  }
  const watch=!!$('ktv')
  if(watch?a?.film?.bv:t?.biliMV||t?.bv){

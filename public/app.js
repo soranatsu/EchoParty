@@ -211,6 +211,7 @@ function songbook(){document.body.classList.remove('showPanel')
  if(!box.isConnected||!dialog.open||sequence!==request)return
  set('results',results.map((x,i)=>'<div class="row"><div class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(songSource(x))+' · '+esc(x.artist)+' · '+time(x.duration||0)+'</small></div>'+(!x.bv?'<button id="edit'+i+'" title="MV / LRC">'+icon('sliders-horizontal')+'</button>':'')+'<button id="choice'+i+'">'+icon('plus')+'</button></div>').join('')||'<p>'+L('试试歌名或完整 BV 号','試吓歌名','曲名か BV を確認','Try a title or BV')+'</p>')
  results.forEach((x,i)=>{if($('edit'+i))$('edit'+i).onclick=()=>localSong(x);$('choice'+i).onclick=()=>{
+ if(x.bv)return matchBili(x)
  enqueue(x.title,(fb,signal)=>prepareSong(x,{ai:true,keep:false},fb,signal))
  }});icons()
  };$('q').focus()
@@ -411,24 +412,56 @@ async function recap(r){
 }
 
 function matchBili(video){
- modal(video.title,'<p>'+manual+'</p><button id="plain">'+L('只用视频','淨用影片','動画のみ','Video only')+'</button><form id="match"><input id="matchTitle" required><div class="row"><label><input id="byWords" type="checkbox"> '+L('按歌词','用歌詞','歌詞','Lyrics')+'</label><button class="primary">'+L('匹配网易云歌词','配對網易雲歌詞','歌詞を検索','Match NetEase lyrics')+'</button></div></form><div id="matches"></div>')
- $('plain').onclick=()=>localSong({...video,onlyVideo:true})
- $('matchTitle').value=songTerm(video)||video.title
- let request=0
- $('match').onsubmit=async e=>{
- e.preventDefault();let box=$('matches');box.textContent='…'
- const seq=++request,q=$('matchTitle').value.trim(),lyric=$('byWords').checked
- let list=await get('/find?q='+encodeURIComponent(q)+'&lyric='+Number(lyric)).catch(()=>[])
- if(seq!==request||!box.isConnected)return
- const rank=x=>(!lyric&&normSong(x.title)===normSong(q)?20:0)-Math.min(40,Math.abs(x.duration-(video.duration||x.duration)))
- list=list.filter(x=>x.id).sort((a,b)=>rank(b)-rank(a))
- box.innerHTML=list.map(x=>'<div class="row"><div class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(x.artist)+' · '+time(x.duration)+'</small><small id="job-'+x.uid+'"></small></div><button>+</button></div>').join('')||L('未找到歌曲，试试原文歌名或按歌词搜。','試下原文歌名或歌詞。','原題または歌詞で検索してください。','Try the original title or search by lyrics.')
- box.querySelectorAll('button').forEach((b,i)=>b.onclick=async()=>{
- let x=list[i],words=await getWords(x.id).catch(()=>({}))
- if(!words.lrc)return toast(L('暂无歌词','未有歌詞','歌詞なし','Lyrics unavailable'))
- localSong({...video,...words,title:x.title,artist:x.artist,paired:x.id})
- })
+ const room=a.code
+ modal(L('选择歌词','揀歌詞','歌詞を選択','Choose lyrics'),
+  '<div id="lyricPick"><strong class="pickSource"></strong><small id="pickMeta"></small>'+
+  '<form id="match"><input id="matchTitle" required maxlength="140" aria-label="NetEase"><div class="row"><label><input id="byWords" type="checkbox"> '+L('按歌词','按歌詞','歌詞','Lyrics')+'</label><button>'+L('搜索网易云','搜尋網易雲','NetEase 検索','Search NetEase')+'</button></div></form>'+
+  '<div id="matches"></div><div id="pickPreview" role="status"></div>'+
+  '<div class="pickActions"><button id="plain">'+L('不配歌词，直接点歌','唔配歌詞，直接點歌','歌詞なしで予約','Queue without lyrics')+'</button><button class="primary" disabled id="confirmLyrics">'+L('确认点歌','確認點歌','予約する','Confirm song')+'</button></div>'+
+  '<div class="pickActions"><button id="pickLocal">'+L('本地音频 / LRC','本機音訊 / LRC','ローカル / LRC','Local audio / LRC')+'</button></div></div>')
+ const root=$('lyricPick'),box=$('matches'),preview=$('pickPreview'),confirm=$('confirmLyrics')
+ root.querySelector('.pickSource').textContent=video.title
+ $('pickMeta').textContent=['Bilibili',video.artist,video.duration?time(video.duration):''].filter(Boolean).join(' · ')
+ let request=0,selected=null,done=false
+ const active=()=>!done&&dialog.open&&root.isConnected&&a?.code===room&&hall.active()
+ const clear=()=>{selected=null;confirm.disabled=true;preview.textContent=''}
+ function commit(song){
+  if(!active())return
+  done=true;enqueue(song.title,(fb,signal)=>prepareSong(song,{},fb,signal))
  }
+ $('pickLocal').onclick=()=>localSong(selected||video)
+ $('plain').onclick=()=>commit({...video,skipLyrics:true})
+ confirm.onclick=()=>{if(selected)commit(selected)}
+ $('matchTitle').value=songTerm(video)||video.title
+ $('match').onsubmit=async e=>{
+  e.preventDefault();clear();box.textContent='…'
+  const seq=++request,q=$('matchTitle').value.trim(),lyric=$('byWords').checked
+  let list=await get('/find?q='+encodeURIComponent(q)+'&lyric='+Number(lyric)).catch(()=>[])
+  if(seq!==request||!active())return
+  const rank=x=>(!lyric&&normSong(x.title)===normSong(q)?20:0)-Math.min(40,Math.abs(x.duration-(video.duration||x.duration)))
+  list=(Array.isArray(list)?list:[]).filter(x=>x.id).sort((a,b)=>rank(b)-rank(a))
+  box.replaceChildren();box.scrollTop=0
+  if(!list.length)box.textContent=L('未找到歌曲，试试原文歌名或按歌词搜。','試下原文歌名或歌詞。','原題または歌詞で検索してください。','Try the original title or search by lyrics.')
+  for(const x of list){
+   const b=document.createElement('button')
+   b.dataset.lyricId=x.id;b.setAttribute('aria-pressed','false')
+   b.innerHTML='<span class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(x.artist)+'</small></span><span>'+time(x.duration||0)+'</span>'
+   b.onclick=async()=>{
+    const id=++request
+    clear()
+    for(const row of box.children)row.setAttribute('aria-pressed',String(row===b))
+    preview.textContent=L('正在读取歌词…','讀取歌詞…','歌詞を取得中','Loading lyrics…')
+    const words=await getWords(x.id,AbortSignal.timeout(12000)).catch(()=>({}))
+    if(id!==request||!active())return
+    if(!words.lrc){preview.textContent=L('没有同步歌词，请换一个版本。','請揀其他版本。','別のバージョンを選んでください。','No timed lyrics. Try another version.');return}
+    selected={...video,...words}
+    preview.textContent=parse(words.lrc).filter(row=>row[1]).slice(0,2).map(row=>row[1]).join('\n')
+    confirm.disabled=false
+   }
+   box.append(b)
+  }
+ }
+ $('matchTitle').oninput=$('byWords').onchange=()=>{request++;clear();box.replaceChildren()}
  if(!$('matchTitle').value.startsWith('BV'))$('match').requestSubmit()
 }
 function durationOf(file){

@@ -47,6 +47,7 @@ const captionLayer=(()=>{
  return {mount,tick}
 })()
 async function loadSongCaptions(song,manual=false){
+ if(!manual&&song?.skipLyrics)return
  const bv=song.bv||song.biliMV||song.biliAudio
  if(!bv)return
  const value=captionLyrics(await videoCaptions(bv))

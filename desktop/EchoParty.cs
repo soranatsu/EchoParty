@@ -229,6 +229,31 @@ class PartyWindow:Form {
     if(!Uri.TryCreate(e.Uri,UriKind.Absolute,out u)||u.Scheme!="https"||!(u.Host=="bilibili.com"||u.Host.EndsWith(".bilibili.com",StringComparison.OrdinalIgnoreCase))){e.Cancel=true;return;}
     panel.Text="Bilibili  ·  "+u.Host+"  ·  登录后关闭此窗口，按当前进度刷新画质";
    };
+   // Remember only the platform's own WebView session. A first successful
+   // sign-in can close automatically. Existing sessions stay open for management.
+   bool sawGuest=false;
+   page.WebMessageReceived+=(o,e)=>{
+    Uri src;
+    if(panel.IsDisposed||!Uri.TryCreate(e.Source,UriKind.Absolute,out src)||src.Scheme!="https"||
+       (src.Host!="passport.bilibili.com"&&src.Host!="www.bilibili.com"))return;
+    if(e.WebMessageAsJson=="\"echo-guest\"")sawGuest=true;
+    if(e.WebMessageAsJson!="\"echo-ready\"")return;
+    panel.Text="Bilibili  ·  本机已登录  ·  KTV 和观影厅共用";
+    if(sawGuest)panel.BeginInvoke(new Action(()=>{if(!panel.IsDisposed)panel.Close();}));
+   };
+   await page.AddScriptToExecuteOnDocumentCreatedAsync(@"if(window===top&&['https://passport.bilibili.com','https://www.bilibili.com'].includes(location.origin)){
+    let checks=0;
+    async function echoLoginCheck(){
+     try{
+      const response=await fetch('https://api.bilibili.com/x/web-interface/nav',{credentials:'include',signal:AbortSignal.timeout(5000)});
+      const result=await response.json();
+      if(result.code===0&&result.data?.isLogin===true){chrome.webview.postMessage('echo-ready');return}
+      if(result.code===-101||result.data?.isLogin===false)chrome.webview.postMessage('echo-guest')
+     }catch{}
+     if(++checks<90)setTimeout(echoLoginCheck,2500)
+    }
+    echoLoginCheck()
+   }");
    if(Entry.Check)page.NavigationCompleted+=(o,e)=>{if(e.IsSuccess)panel.Tag="ready";};
    page.Navigate("https://passport.bilibili.com/login");
   }catch(Exception){
@@ -318,6 +343,19 @@ class PartyWindow:Form {
       if(result=="true")break;
      }
      if(result!="true")throw new Exception("B站视频点歌入口未就绪");
+     for(int i=0;i<80;i++){
+      await Task.Delay(200);
+      result=await core.ExecuteScriptAsync("(()=>{const row=document.querySelector('#matches [data-lyric-id=\"2097486090\"]');if(!row||a.lineup.length!==1)return false;row.click();return true})()");
+      if(result=="true")break;
+     }
+     if(result!="true")throw new Exception("未找到歌词版本或提前入队");
+     for(int i=0;i<80;i++){
+      await Task.Delay(200);
+      result=await core.ExecuteScriptAsync("Boolean($('confirmLyrics')&&!$('confirmLyrics').disabled&&$('pickPreview').textContent&&a.lineup.length===1)");
+      if(result=="true")break;
+     }
+     if(result!="true")throw new Exception("歌词预览失败");
+     await core.ExecuteScriptAsync("$('confirmLyrics').click()");
      for(int i=0;i<480;i++){
       await Task.Delay(250);
       result=await core.ExecuteScriptAsync("Boolean(!a.hasSeparator&&a.queue[1]?.biliAudio==='BV1JHLUz4EUy'&&a.queue[1]?.lrc&&a.queue[1]?.estimatedGuide&&a.queue[1].notes.length>30)");

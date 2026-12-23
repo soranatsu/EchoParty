@@ -46,7 +46,7 @@ async function prepareSong(x,opts,fb,signal){
  if(!visual&&!file?.type.startsWith('video/'))song.biliMV=bvSelect?bvSelect.value:match?.best?.bv
  }
  if(song.bv){
-  fb.textContent=L('匹配视频音轨和网易云歌词…','配對音軌同歌詞…','音声と歌詞を検索中','Matching audio and lyrics…')
+  fb.textContent=song.skipLyrics||song.lrc?L('准备视频音轨…','準備影片音軌…','音声を準備中','Preparing video audio…'):L('匹配视频音轨和网易云歌词…','配對音軌同歌詞…','音声と歌詞を検索中','Matching audio and lyrics…')
   if(file){song.biliMV=song.bv}
   else download=await videoMaterials(song,fb,signal,false)
  }else if(file&&opts.lookup&&!song.lrc&&!song.id){
