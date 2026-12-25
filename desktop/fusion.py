@@ -13,10 +13,13 @@ def load(folder):
     except (OSError,ValueError):return {}
     return data if all(k in data for k in ('guitar','left','right','bass')) else {}
 
-def pitch_evidence(folder,k,events):
+def pitch_evidence(folder,k,events,extended=False):
     bass=k=='bass'
     low=28 if bass else 40
     strings=[43,38,33,28] if bass else [64,59,55,50,45,40]
+    if extended:
+        low-=5
+        strings.append(low)
     # Only adjust the lowest string when repeated sub-range fundamentals have independent support.
     below=defaultdict(list);dev=[]
     with sf.SoundFile(folder/(k+'.wav')) as f:
@@ -35,7 +38,7 @@ def pitch_evidence(folder,k,events):
             err=1200*np.log2(peak/b)
             if abs(err)>35:continue
             dev.append(err)
-            if n<low and d>=.18 and amp>=.35 and max(y[2*j-4:2*j+5])>.09*y[j]:
+            if not extended and n<low and d>=.18 and amp>=.35 and max(y[2*j-4:2*j+5])>.09*y[j]:
                 below[n].append(t)
     for n in sorted(below):
         if len(below[n])>=3 and max(below[n])-min(below[n])>=1.2:

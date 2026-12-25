@@ -11,7 +11,7 @@ for i,h in enumerate([72,220,365,184,102]):
   u=(i+(j+h/2)/h)*.2
   d.ellipse((x-31,225+j,x+31,287+j),fill=(int(255-78*u*u),int(126-55*u),int(115+140*u)))
 im.save('desktop/party.ico',sizes=[(k,k) for k in (16,24,32,48,64,128,256)])
-files=[Path(x) for x in ('server.js','bili-audio.js','relay-host.js','lan.js','watch-room.js','watch-catalog.js','remote.js','launch.js','desktop/startup.js','desktop/frame-clock.js','desktop/video-cache.js','desktop/updates.js','desktop/separate.js','desktop/vocals.py','desktop/band.js','desktop/instrument_lab.py','desktop/frets.py','desktop/poly.py','desktop/fusion.py','desktop/guitar_roles.py','desktop/install_band.py','bin/cloudflared.exe','README.md','relay/README.md','relay/server.cjs','relay/server.example.json','relay/package.json','relay/package-lock.json','package.json')]
+files=[Path(x) for x in ('server.js','bili-audio.js','relay-host.js','lan.js','watch-room.js','watch-catalog.js','remote.js','launch.js','desktop/startup.js','desktop/frame-clock.js','desktop/video-cache.js','desktop/updates.js','desktop/separate.js','desktop/vocals.py','desktop/band.js','desktop/instrument_lab.py','desktop/frets.py','desktop/poly.py','desktop/fusion.py','desktop/guitar_roles.py','desktop/parts.py','desktop/install_band.py','bin/cloudflared.exe','README.md','relay/README.md','relay/server.cjs','relay/server.example.json','relay/package.json','relay/package-lock.json','package.json')]
 for folder in ('public','desktop/bp','desktop/runtime','desktop/band-runtime','node_modules'):
  for f in Path(folder).rglob('*'):
   if not f.is_file() or '__pycache__' in f.parts:continue

@@ -53,7 +53,7 @@ module.exports=(app,remote,user)=>{
   if(!file)return r.sendStatus(404)
   r.sendFile(file,{cacheControl:false})
  })
- const upload=require('multer')({storage:require('multer').diskStorage({destination:(q,f,cb)=>cb(null,q.job.dir),filename:(q,f,cb)=>cb(null,'input')}),limits:{files:1,fields:1,fieldSize:16,fileSize:180000000}}).single('audio')
+ const upload=require('multer')({storage:require('multer').diskStorage({destination:(q,f,cb)=>cb(null,q.job.dir),filename:(q,f,cb)=>cb(null,'input')}),limits:{files:1,fields:3,fieldSize:16,fileSize:180000000}}).single('audio')
  function run(j,exe,args,input){
   return new Promise((ok,fail)=>{
    if(!jobs.has(j.id))return fail()
@@ -67,8 +67,8 @@ module.exports=(app,remote,user)=>{
    require('readline').createInterface({input:p.stdout}).on('line',line=>{
     const m=line.match(/^(\d+) \/ (\d+)$/)
     if(m)j.percent=5+Math.floor(60*m[1]/m[2])
-    const bp=line.match(/^BP (guitar|left|right|bass) (\d+)$/)
-    if(bp)j.percent=65+Math.floor(7*(['guitar','left','right','bass'].indexOf(bp[1])+(+bp[2])/100))
+    const bp=line.match(/^BP (guitar|left|right|bass|harmony|strings|synth) (\d+)$/)
+    if(bp)j.percent=65+Math.floor(4*(['guitar','left','right','bass','harmony','strings','synth'].indexOf(bp[1])+(+bp[2])/100))
    })
    const end=code=>{if(done)return;done=true;clearTimeout(timer);j.child=null;code===0?ok():fail()}
    p.on('error',()=>end(1));p.on('close',end)
@@ -93,7 +93,7 @@ module.exports=(app,remote,user)=>{
     if(fs.statSync(mix).size>600*176400+4096){j.error='仅支持 10 分钟以内的音频';return}
     j.percent=5
     const out=path.join(j.dir,'out')
-    const stage=pass=>run(j,python,['-u',path.join(__dirname,'instrument_lab.py'),'--six',...(q.body?.guitars==='roles'?['--roles']:[]),'--pass-name',pass,mix,out])
+    const stage=pass=>run(j,python,['-u',path.join(__dirname,'instrument_lab.py'),'--six',...(q.body?.guitarCount==='7'?['--seven']:[]),...(q.body?.bassCount==='5'?['--five']:[]),...(q.body?.guitars==='roles'?['--roles']:[]),'--pass-name',pass,mix,out])
     await stage('separate')
     j.percent=65
     try{await run(j,process.execPath,[path.join(__dirname,'bp','infer.cjs'),out])}
@@ -113,8 +113,9 @@ module.exports=(app,remote,user)=>{
  app.get('/band/:id',(q,r)=>r.json({progress:q.job.percent,error:q.job.error,levels:q.job.levels}))
  app.post('/band/:id/close',(q,r)=>{clean(q.job);r.sendStatus(204)})
  app.get('/band/:id/:file',(q,r)=>{
-  if(q.job.percent!==100||!/^(guitar|left|right|bass|drums|other|vocals|piano)\.(wav|mid|txt|tab\.json)$/.test(q.params.file))return r.sendStatus(404)
-  const file=path.join(q.job.dir,'out',q.params.file)
+  if(q.job.percent!==100||!/^(guitar|left|right|bass|drums|other|vocals|piano|harmony|strings|synth|pad)\.(wav|mid|txt|tab\.json)$/.test(q.params.file))return r.sendStatus(404)
+  const f=q.params.file
+  const file=path.join(q.job.dir,'out',q.job.levels?.extendedMix?({'vocals.wav':'leadvoice.wav','other.wav':'residue.wav'}[f]||f):f)
   if(!fs.existsSync(file))return r.sendStatus(404)
   r.sendFile(file)
  })

@@ -77,3 +77,32 @@
 #bandLab #bandFretInfo{padding:8px 12px;background:#17172b;border-radius:10px 10px 0 0;font-size:13px;font-variant-numeric:tabular-nums}
 #bandLab #bandPosition{display:block;color:#79eed4;min-height:20px;white-space:nowrap;overflow-x:auto}
 #bandLab #bandChoices{color:#83efda}
+#bandLab #bandPaper{position:relative;overflow:auto;background:#fffefa;color:#141923;border-radius:7px;margin:8px 0 14px}
+#bandLab #bandInk{width:max-content;cursor:pointer}
+#bandLab #bandInk svg{display:block}
+#bandLab #bandCursor{position:absolute;left:0;top:7%;height:86%;width:3px;background:#236ddd;box-shadow:0 0 0 4px #236ddd24;pointer-events:none}
+#bandLab #bandNoteHelp{font-size:13px;color:#bcd2df}
+#bandLab #bandPageNo{font-variant-numeric:tabular-nums}
+#bandLab #bandSheet[aria-pressed=true],#bandLab #bandRoll[aria-pressed=true]{background:#184341;color:#a3f7ea;border-color:#508f88}
+
+#bandLab #bandInk{display:flex}#bandLab #bandInk>div{flex:none}
+#bandLab.reading:has(#bandMix:not([hidden])){width:96vw;max-width:1800px;padding:12px 20px}
+#bandLab.reading #bandVideo,#bandLab.reading #bandAnalysis,#bandLab.reading:has(#bandMix:not([hidden])) .bandHead small,#bandLab.reading #bandPosition:empty{display:none}
+#bandLab.reading .bandHead h2{font-size:19px;margin:0}
+#bandLab.reading #bandMix>details{display:inline-block;vertical-align:top;margin:6px 12px 6px 0}
+#bandLab.reading #bandMix>details[open]{display:block}
+#bandLab.reading #bandMix>.bandTransport:first-of-type{position:sticky;top:-12px;z-index:3;background:#19192e;padding:6px;border-radius:10px}
+#bandLab #bandJump{width:74px}
+#bandLab #bandWeak{color:#ffcb86}
+#bandLab #bandSolo[aria-pressed=true],#bandLab #bandFocus[aria-pressed=true]{background:#184341;color:#a3f7ea}
+#bandLab #bandInstrument{font-size:16px;font-weight:bold;border-color:#78cebd}
+#bandLab.reading .bandTransport{gap:7px;margin:5px 0}
+#bandLab.reading #bandMix :is(button,select,input:not([type=range])){padding:5px 10px;min-height:32px}
+#bandLab #bandInk svg{max-width:none}
+#bandLab.reading #bandName{display:inline-block;margin:0 12px}
+#bandLab.reading #bandMix>details:not([open]) #bandSpace{display:none}
+#bandLab.reading #bandMix>details:not([open]){margin:1px 14px 0 0}
+#bandLab.reading #bandMix>details summary{font-size:13px;color:#b8c8e4}
+#bandLab.reading #bandMix>details:not([open]) summary{padding:2px 0}
+#bandLab.reading #bandMix>details[open] summary{margin:0 0 6px}
+#bandLab #bandPaper{max-height:65dvh;scrollbar-color:#8792a9 #e7e6e2}

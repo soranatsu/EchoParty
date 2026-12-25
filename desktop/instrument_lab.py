@@ -113,6 +113,8 @@ def midi(notes,path,drums=False):
 
 def main():
     p=argparse.ArgumentParser()
+    p.add_argument('--seven',action='store_true')
+    p.add_argument('--five',action='store_true')
     p.add_argument('--roles',action='store_true')
     p.add_argument("--six",action="store_true")
     p.add_argument('--pass-name',choices=['all','separate','score'],default='all')
@@ -132,6 +134,10 @@ def main():
         sys.path.insert(0,str(Path(__file__).resolve().parent))
         import poly
         if args.pass_name!='score':levels['stereo']=poly.stereo(args.output,levels.setdefault('guitars',{}) if args.roles else None)
+        if args.pass_name!='score':
+            from parts import separate
+            separate(args.output,transcribe)
+            levels['extendedMix']=True
         if args.pass_name=='separate':
             (args.output/'stage.json').write_text(json.dumps(levels))
             return
@@ -139,17 +145,28 @@ def main():
         bp=fusion.load(args.output)
         levels['dual']=bool(bp)
         levels['fusion']={}
-        levels['tuning']={k:fusion.pitch_evidence(args.output,k,bp.get(k,[])) for k in ['guitar','bass']}
+        levels['tuning']={k:fusion.pitch_evidence(args.output,k,bp.get(k,[]),args.seven if k=='guitar' else args.five) for k in ['guitar','bass']}
         bass_tune=levels['tuning']['bass']['strings']
         stems+=['left','right']
+        if levels.get('extendedMix'):stems+=['harmony','strings','synth']
     for stem in stems:
-        with sf.SoundFile(args.output/(stem+".wav")) as audio:
+        source={'vocals':'leadvoice','other':'residue'}.get(stem,stem) if levels.get('extendedMix') else stem
+        wav=args.output/(source+'.wav')
+        with sf.SoundFile(wav) as audio:
             energy=sum(float(np.sum(block**2)) for block in audio.blocks(blocksize=65536))
             levels[stem]=round(float(10*np.log10(max(1e-12,energy/(len(audio)*audio.channels)))),2)
         if stem in ('guitar','left','right'):
             report=levels['fusion'][stem]={}
             rows=poly.poly(args.output,stem,levels.setdefault('gestures',{}),bp.get(stem),report,levels['tuning']['guitar']['strings']) if levels[stem]>=-60 else []
-            poly.output(args.output,stem,rows,levels['tuning']['guitar']['strings'][-1])
+            poly.output(args.output,stem,rows,levels['tuning']['guitar']['strings'][-1],args.seven)
+            continue
+        if stem in ('harmony','strings','synth'):
+            notes=[[round(t,4),round(d,4),n] for t,d,n,v in sorted(bp.get(stem,[]))
+                   if 28<=n<=100 and v>=.30 and d>=.095]
+            if stem not in bp:notes=transcribe(wav,'other')
+            if levels[stem]<-65:notes=[]
+            (args.output/(stem+'.tab.json')).write_text(json.dumps(notes))
+            if stem=='synth':(args.output/'pad.tab.json').write_text(json.dumps([r for r in notes if r[1]>=.55]))
             continue
         if args.six and stem in ('piano','drums'):
             if stem=='drums':
@@ -163,13 +180,13 @@ def main():
             if notes:midi(notes,args.output/(stem+'.mid'),stem=='drums')
             continue
         if stem not in ("vocals","bass","other","guitar","piano"): continue
-        notes=[] if levels[stem]<-60 else transcribe(args.output/(stem+".wav"),stem,bass_tune[-1] if stem=="bass" and bass_tune else None)
+        notes=[] if levels[stem]<-60 else transcribe(wav,stem,bass_tune[-1] if stem=="bass" and bass_tune else None)
         (args.output/(stem+".json")).write_text(json.dumps(notes))
         with (args.output/(stem+".csv")).open("w",newline="") as f:
             writer=csv.writer(f)
             writer.writerow(["start_s","duration_s","midi_note"])
             writer.writerows(notes)
-        if stem=='vocals':(args.output/'vocals.tab.json').write_text(json.dumps(notes))
+        if stem in ('vocals','other'):(args.output/(stem+'.tab.json')).write_text(json.dumps(notes))
         if stem in ("guitar","bass"):
             import sys;sys.path.insert(0,str(Path(__file__).resolve().parent));from frets import tablature
             tablature(notes,stem,args.output,bass_tune if stem=="bass" else None)

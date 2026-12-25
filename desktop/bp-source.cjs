@@ -12,7 +12,8 @@ async function run(){
  const weights=fs.readFileSync(path.join(root,'group1-shard1of1.bin'))
  const model=new BasicPitch(tf.loadGraphModel(tf.io.fromMemory({modelTopology:json.modelTopology,weightSpecs:json.weightsManifest[0].weights,weightData:Uint8Array.from(weights).buffer})))
  const output={}
- for(const key of ['guitar','left','right','bass']){
+ for(const key of ['guitar','left','right','bass','harmony','strings','synth']){
+  if(!fs.existsSync(path.join(dir,key+'.wav'))&&['harmony','strings','synth'].includes(key))continue
   const wave=fs.readFileSync(path.join(dir,key+'.wav'))
   // Only internal libsndfile stereo PCM16 at 44.1 kHz.
   if(wave.toString('ascii',36,40)!=='data'||wave.readUInt32LE(24)!==44100||wave.readUInt16LE(32)!==4)throw Error('Unexpected internal WAV')

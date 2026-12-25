@@ -1,0 +1,189 @@
+;(()=>{
+ const F=window.Vex.Flow
+ const pitch=n=>['c','c#','d','d#','e','f','f#','g','g#','a','a#','b'][n%12]+'/'+(Math.floor(n/12)-1)
+ function measures(db,marks,duration,bpm,auto){
+  const list=[],end=Math.max(duration,.01)
+  const base=60/(bpm||db.bpm||120)
+  const beats=auto?db.beats||[]:[]
+  let t=0,j=0
+  const until=marks[0]?.start??end
+  function add(start,stop,num,den,points,accents=[]){
+   if(stop-start>.0001)list.push({start,stop,num,den,points,accents})
+  }
+  if(beats.length>1&&beats[0]>.04&&until>0){
+   add(0,Math.min(until,beats[0]),1,4,[0,beats[0]])
+   t=beats[0]
+  }
+  while(t<until-.001){
+   const step=beats[j+1]>beats[j]?beats[j+1]-beats[j]:base
+   const points=[t]
+   for(let k=1;k<=4;k++)points.push(beats[j+k]>points[k-1]?beats[j+k]:points[k-1]+step)
+   add(t,Math.min(until,points[4]),4,4,points)
+   t=points[4];j+=4
+  }
+  for(const [i,m] of marks.entries()){
+   const limit=marks[i+1]?.start??end,step=240/m.bpm/m.den
+   if(!(m.num>0&&m.num<=16&&[4,8,16].includes(m.den)&&Number.isFinite(step)&&step>=.04))continue
+   for(t=m.start;t<limit-.001;t+=m.num*step)
+    add(t,Math.min(limit,t+m.num*step),m.num,m.den,Array.from({length:m.num+1},(_,i)=>t+i*step),m.accents)
+  }
+  return list
+ }
+ function groupNotes(rows,bar,filter,tab){
+  const unit=16/bar.den,count=unit*bar.num,slots=new Map()
+  function tick(time){
+   let i=0
+   while(i+2<bar.points.length&&bar.points[i+1]<=time)i++
+   return Math.round((i+(time-bar.points[i])/(bar.points[i+1]-bar.points[i]))*unit)
+  }
+  for(const r of rows){
+   if(r[0]>=bar.stop)break
+   if(r[0]+r[1]<=bar.start||!filter(r))continue
+   const start=Math.max(0,Math.min(count-1,tick(r[0]))),stop=Math.max(start+1,Math.min(count,tick(r[0]+r[1])))
+   if(!slots.has(start))slots.set(start,{notes:new Map(),end:stop})
+   const g=slots.get(start)
+   g.end=Math.max(g.end,stop)
+   g.notes.set(tab?r[3]:r[2],r)
+  }
+  const events=[]
+  for(let i=0;i<count;){
+   const g=slots.get(i)
+   let end=i+1
+   while(end<(g?.end??count)&&!slots.has(end))end++
+   const chord=g?[...g.notes.values()].sort((a,b)=>a[2]-b[2]):[]
+   let tie=false
+   while(i<end){
+    const len=[16,8,4,2,1].find(k=>k<=end-i&&i%k===0)
+    events.push({i,chord,len,tie});tie=!!chord.length;i+=len
+   }
+  }
+  return events
+ }
+ function render(host,bar,rows,part,key,width,number){
+  const tab=['guitar','left','right','bass'].includes(key),drum=key==='drums'
+  const pair=part.clef==='grand'||tab
+  const top=part.clef==='grand'?'treble':part.clef
+  const y=30,second=tab?137:151
+  const data=groupNotes(rows,bar,r=>!pair||tab||r[2]>=60,tab)
+  const lower=!tab&&pair?groupNotes(rows,bar,r=>r[2]<60,false):[]
+  const w=Math.max(width,172+Math.max(data.length,lower.length)*39)
+  const renderer=new F.Renderer(host,F.Renderer.Backends.SVG)
+  renderer.resize(w,pair?(part.strings===7?325:302):176)
+  const ctx=renderer.getContext()
+  const x=28,span=w-48
+  const upper=new F.Stave(x,y,span).addClef(top,'default',tab?'8vb':undefined).addTimeSignature(bar.num+'/'+bar.den).setMeasure(number)
+  const bottom=tab?new F.TabStave(x,second,span,{num_lines:part.strings||(key==='bass'?4:6)}).addClef('tab',key==='bass'?'small':'default'):pair?new F.Stave(x,second,span).addClef('bass').addTimeSignature(bar.num+'/'+bar.den):null
+  const start=Math.max(upper.getNoteStartX(),bottom?.getNoteStartX()||0)
+  for(const st of [upper,bottom].filter(Boolean))st.setNoteStartX(start).setContext(ctx).draw()
+  if(bottom)for(const type of [tab?'BRACKET':'BRACE','SINGLE_LEFT','SINGLE_RIGHT'])
+   new F.StaveConnector(upper,bottom).setType(F.StaveConnector.type[type]).setContext(ctx).draw()
+  const voices=[],beams=[],ties=[],marks=[]
+  const formatter=new F.Formatter()
+  function add(events,stave,clef,isTab){
+   const notes=[]
+   for(const ev of events){
+    const duration=String(16/ev.len),chord=ev.chord
+    let note
+    if(isTab){
+     note=chord.length?new F.TabNote({positions:chord.map(r=>({str:r[3]+1,fret:r[4]})),duration}):new F.GhostNote({duration})
+     if(chord.length&&chord.some(r=>r[5]))note.addModifier(new F.Annotation(chord.map(r=>r[5]).filter(Boolean).join(' ')).setFont('Arial',11),0)
+    }else{
+     const keys=chord.map(r=>drum?(r[2]===42?'g/5/x2':r[2]===38?'c/5':'f/4'):pitch(r[2]+part.shift))
+     note=new F.StaveNote({keys:keys.length?keys:[clef==='bass'?'d/3':'b/4'],duration:duration+(keys.length?'':'r'),clef,auto_stem:true})
+     if(ev.tie&&notes.length&&!drum){
+      const indices=keys.map((_,i)=>i)
+      ties.push(new F.StaveTie({first_note:notes.at(-1),last_note:note,first_indices:indices,last_indices:indices}))
+     }
+    }
+    notes.push(note);marks.push([ev.i,note])
+   }
+   const voice=new F.Voice({num_beats:bar.num,beat_value:bar.den}).addTickables(notes)
+   if(!isTab){
+    if(!drum)F.Accidental.applyAccidentals([voice],'C')
+    const cuts=bar.accents.length>1&&bar.accents[0]===0&&bar.accents.every((v,i)=>Number.isInteger(v)&&v>=0&&v<bar.num&&(!i||v>bar.accents[i-1]))?[...bar.accents,bar.num]:null
+    const groups=cuts?cuts.slice(1).map((v,i)=>new F.Fraction(v-cuts[i],bar.den)):F.Beam.getDefaultBeamGroups(bar.num+'/'+bar.den)
+    beams.push(...F.Beam.generateBeams(notes,{groups}))
+   }
+   voices.push([voice,stave]);formatter.joinVoices([voice])
+  }
+  add(data,upper,top,false)
+  if(bottom)add(tab?data:lower,bottom,'bass',tab)
+  formatter.format(voices.map(v=>v[0]),w-start-45)
+  for(const [v,st] of voices)v.draw(ctx,st)
+  for(const mark of [...beams,...ties])mark.setContext(ctx).draw()
+  const points=new Map()
+  for(const [tick,n] of marks){
+   const pos=tick*bar.den/16,i=Math.floor(pos)
+   points.set(bar.points[i]+(pos-i)*(bar.points[i+1]-bar.points[i]),n.getAbsoluteX())
+  }
+  points.set(bar.points.at(-1),w-20)
+  return [...points.entries()].sort((a,b)=>a[0]-b[0])
+ }
+
+ function xml(bars,rows,part,key,tune){
+  const grand=part.clef==='grand',drums=key==='drums'
+  const names={36:'Bass Drum',38:'Snare',42:'Closed Hi-Hat'}
+  const val=n=>{
+   const [letter,octave]=pitch(n).split('/')
+   return '<step>'+letter[0].toUpperCase()+'</step>'+(letter.length>1?'<alter>1</alter>':'')+'<octave>'+octave+'</octave>'
+  }
+  const clef=(name,index)=>'<clef number="'+index+'"><sign>'+({bass:'F',treble:'G',alto:'C',percussion:'percussion',tab:'TAB'})[name]+'</sign><line>'+({bass:4,treble:2,alto:3,percussion:2,tab:Math.max(3,(tune?.length||6)-1)})[name]+'</line>'+(tune&&index===1?'<clef-octave-change>-1</clef-octave-change>':'')+'</clef>'
+  let out='<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list><score-part id="P1"><part-name>'+({guitar:'Guitar',left:'Guitar I',right:'Guitar II',bass:'Bass',piano:'Piano',vocals:'Voice',harmony:'Harmony',strings:'Strings',synth:'Synth',pad:'Pad',other:'Other',drums:'Drums'})[key]+'</part-name>'
+  if(drums){
+   for(const n of Object.keys(names))out+='<score-instrument id="P1-I'+n+'"><instrument-name>'+names[n]+'</instrument-name></score-instrument>'
+   for(const n of Object.keys(names))out+='<midi-instrument id="P1-I'+n+'"><midi-channel>10</midi-channel><midi-unpitched>'+(+n+1)+'</midi-unpitched></midi-instrument>'
+  }
+  out+='</score-part></part-list><part id="P1">'
+  let cursor=0
+  for(const [index,bar] of bars.entries()){
+   const {num,den,start,stop}=bar
+   while(cursor<rows.length&&rows[cursor][0]+rows[cursor][1]<=start)cursor++
+   let last=cursor
+   while(last<rows.length&&rows[last][0]<stop)last++
+   const chunk=rows.slice(cursor,last)
+   out+='<measure number="'+(index+1)+'"><attributes><divisions>4</divisions><time><beats>'+num+'</beats><beat-type>'+den+'</beat-type></time>'
+   if(!index){
+    if(tune||grand)out+='<staves>2</staves>'
+    out+=clef(grand?'treble':part.clef,1)
+    if(grand)out+=clef('bass',2)
+    if(tune){
+     out+=clef('tab',2)+'<staff-details number="2"><staff-lines>'+tune.length+'</staff-lines>'
+     for(const [i,n] of [...tune].reverse().entries())out+='<staff-tuning line="'+(i+1)+'">'+val(n).replace(/<(\/?)(step|octave|alter)>/g,'<$1tuning-$2>')+'</staff-tuning>'
+     out+='</staff-details>'
+    }else if(part.shift)out+='<transpose><diatonic>'+({2:-1,7:-4,9:-5,14:-1})[part.shift]+'</diatonic><chromatic>'+(-part.shift%12)+'</chromatic>'+(part.shift>11?'<octave-change>-1</octave-change>':'')+'</transpose>'
+   }
+   const speed=60*num*4/den/(bar.points.at(-1)-start)
+   out+='</attributes><direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>'+Math.round(speed)+'</per-minute></metronome></direction-type><sound tempo="'+speed.toFixed(2)+'"/></direction>'
+   for(let staff=1;staff<=(grand||tune?2:1);staff++){
+    if(staff===2)out+='<backup><duration>'+num*16/den+'</duration></backup>'
+    const events=groupNotes(chunk,bar,r=>!grand||((r[2]>=60)===(staff===1)),!!tune)
+    for(const [i,e] of events.entries()){
+     const repeat=!!events[i+1]?.tie&&!drums,prev=e.tie&&!drums
+     for(const [j,row] of (e.chord.length?e.chord:[null]).entries()){
+      const n=row?.[2]
+      out+='<note>'+(j?'<chord/>':'')
+      if(!row)out+='<rest/>'
+      else if(drums)out+='<unpitched><display-step>'+({42:'G',38:'C',36:'F'})[n]+'</display-step><display-octave>'+(n===36?4:5)+'</display-octave></unpitched>'
+      else out+='<pitch>'+val(n+(staff===2&&tune?0:part.shift))+'</pitch>'
+      out+='<duration>'+e.len+'</duration>'
+      if(prev)out+='<tie type="stop"/>'
+      if(repeat)out+='<tie type="start"/>'
+      if(drums&&row)out+='<instrument id="P1-I'+n+'"/>'
+      out+='<voice>'+staff+'</voice><type>'+({1:'16th',2:'eighth',4:'quarter',8:'half',16:'whole'})[e.len]+'</type>'
+      if(drums&&n===42)out+='<notehead>x</notehead>'
+      if(grand||tune)out+='<staff>'+staff+'</staff>'
+      if(prev||repeat||(tune&&row)){
+       out+='<notations>'+(prev?'<tied type="stop"/>':'')+(repeat?'<tied type="start"/>':'')
+       if(tune&&row)out+='<technical><string>'+(row[3]+1)+'</string><fret>'+row[4]+'</fret></technical>'
+       out+='</notations>'
+      }
+      out+='</note>'
+     }
+    }
+   }
+   out+='</measure>'
+  }
+  return out+'</part></score-partwise>'
+ }
+ window.EchoNotation={render,measures,xml}
+})()

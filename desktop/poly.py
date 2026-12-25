@@ -170,7 +170,7 @@ def poly(folder,stem,hints=None,events=None,report=None,tuning=None):
     if hints is not None:hints[stem]=gesture_hints(contours,rows,low)
     return rows
 
-def output(folder,stem,rows,low=40):
+def output(folder,stem,rows,low=40,extended=False):
     from instrument_lab import midi
     import csv
     folder=Path(folder)
@@ -187,7 +187,7 @@ def output(folder,stem,rows,low=40):
     for begin in range(0,len(groups),10):
         part=list(groups.items())[begin:begin+10]
         lines+=['','   '+''.join(f'{t:<8.2f}' for t,_ in part)]
-        for i,s in enumerate([*'eBGDA',lowest]):
+        for i,s in enumerate([*('eBGDAE' if extended else 'eBGDA'),lowest]):
             lines.append(s+'|-' + ''.join(str(v.get(i,'')).ljust(8,'-') for _,v in part)+'|')
     (folder/(stem+'.txt')).write_text('\n'.join(lines))
 

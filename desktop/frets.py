@@ -30,7 +30,7 @@ def tablature(notes,stem,dest,custom=None):
     result=refinger(result,strings)
     (dest/(stem+'.tab.json')).write_text(json.dumps(result))
     lowest='C C# D D# E F F# G G# A A# B'.split()[strings[-1]%12]
-    names=[*names[:-1],lowest]
+    names=[*(names if len(strings)>len(names) else names[:-1]),lowest]
     lines=[stem+' | lowest '+lowest+' | seconds | single-note estimate']
     for k in range(0,len(result),10):
         group=result[k:k+10]
