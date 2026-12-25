@@ -6,7 +6,7 @@ const direct=new https.Agent({keepAlive:true,maxSockets:6})
 async function get(url,options){
  try{
   const result=await send(url,options,agent)
-  if(![403,429,502,503,504].includes(result.status))return result
+  if(![502,503,504].includes(result.status))return result
   try{
    const retry=await send(url,options,direct)
    await result.body?.cancel()
@@ -20,7 +20,7 @@ async function get(url,options){
 function send(url,options,agent){
  return new Promise((resolve,reject)=>{
   https.get(url,{...options,agent,headers:{'User-Agent':'EchoParty-updater',...options.headers}},r=>{
-   resolve(new Response(Readable.toWeb(r),{status:r.statusCode,headers:r.headers}))
+   resolve(new Response(options.method==="HEAD"?(r.resume(),null):Readable.toWeb(r),{status:r.statusCode,headers:r.headers}))
   }).once('error',reject).setTimeout(10500,function(){this.destroy(Error('timeout'))})
  })
 }
@@ -38,27 +38,63 @@ function release(info,platform=process.platform,arch=process.arch){
  if(!asset||!/^sha256:[a-f0-9]{64}$/.test(asset.digest)||!(asset.size>0&&asset.size<600*1024*1024))throw Error()
  return {current,version,name,id:asset.id,size:asset.size,digest:asset.digest.slice(7),newer:compare(version,current)>0}
 }
-// Resolve one signed asset URL. Keep at most five chunks in flight, emit in file order.
-async function* assetStream(file,signal){
- if(!Number.isSafeInteger(file.id))throw Error()
- const url='https://api.github.com/repos/'+repo+'/releases/assets/'+file.id
- const options={signal:AbortSignal.any([signal,AbortSignal.timeout(30000)]),headers:{Accept:'application/octet-stream'}}
- let redirect=await get(url,options).catch(()=>null)
- if(!redirect?.headers.get('location')){
-  await redirect?.body?.cancel()
-  redirect=await get('https://github.com/'+repo+'/releases/download/v'+file.version+'/'+file.name,{...options,signal:AbortSignal.any([signal,AbortSignal.timeout(25000)])})
+const site='https://github.com/'+repo+'/releases/'
+function rejectStatus(res){
+ const rate=res.status===429||res.status===403&&(res.headers.get('x-ratelimit-remaining')==='0'||res.headers.has('retry-after'))
+ const retry=Number(res.headers.get('retry-after'))||Number(res.headers.get('x-ratelimit-reset'))-Date.now()/1000
+ return Object.assign(Error('release unavailable'),{status:rate?429:res.status===404?422:502,wait:rate?Math.max(60,Math.ceil(retry)||60):20})
+}
+async function assetURL(tag,name,signal,request){
+ const res=await request(site+'download/'+tag+'/'+name,{signal,method:'HEAD'})
+ if(![301,302,303,307,308].includes(res.status))throw rejectStatus(res)
+ const target=new URL(res.headers.get('location'))
+ if(target.protocol!=='https:'||target.port||target.username||target.password||!['release-assets.githubusercontent.com','objects.githubusercontent.com'].includes(target.hostname))throw Error('Invalid release URL')
+ return target
+}
+async function discover(request=get,installed=current,platform=process.platform,arch=process.arch){
+ const signal=AbortSignal.timeout(35000)
+ const head=await request(site+'latest',{signal,method:'HEAD'})
+ if(![301,302,307,308].includes(head.status))throw rejectStatus(head)
+ const location=head.headers.get('location')||''
+ const tag=location.slice((site+'tag/').length)
+ if(!location.startsWith(site+'tag/')||!/^v\d+\.\d+\.\d+$/.test(tag))throw Error('Invalid tag')
+ const version=tag.slice(1)
+ if(compare(version,installed)<=0)return {current:installed,version,newer:false}
+ const name='EchoParty-'+tag+'-'+(platform==='darwin'?'macOS-'+arch+'.zip':'win-x64.exe')
+ const [manifest,binary]=await Promise.all([assetURL(tag,'SHA256SUMS-'+tag+'.txt',signal,request),assetURL(tag,name,signal,request)])
+ const [sums,sizeInfo]=await Promise.all([request(manifest,{signal}),request(binary,{method:'HEAD',signal})])
+ if(sums.status!==200||sizeInfo.status!==200){
+  await sums.body?.cancel()
+  throw rejectStatus(sums.status!==200?sums:sizeInfo)
  }
- const target=new URL(redirect.headers.get('location'))
- await redirect.body?.cancel()
- if(target.protocol!=='https:'||!['release-assets.githubusercontent.com','objects.githubusercontent.com'].includes(target.hostname))throw Error('Invalid release URL')
- const block=1024*1024
+ if(Number(sums.headers.get('content-length'))>65536){await sums.body.cancel();throw Error('Oversized checksums')}
+ const rows=(await sums.text()).split(/\r?\n/).map(line=>line.trim().match(/^([a-f0-9]{64})\s+\*?(\S+)$/i)).filter(m=>m&&m[2]===name)
+ const size=Number(sizeInfo.headers.get('content-length'))
+ if(rows.length!==1||!Number.isSafeInteger(size)||size<1||size>=600*1024*1024)throw Object.assign(Error('Invalid metadata'),{status:422})
+ return {current:installed,version,newer:true,name,size,digest:rows[0][1].toLowerCase()}
+}
+function cachedCheck(check=discover,now=Date.now){
+ let pending,record,until=0,failure
+ return async()=>{
+  if(now()<until){if(failure)throw failure;return record}
+  if(!pending)pending=Promise.resolve().then(()=>check()).then(value=>{
+   record=value;until=now()+300000;failure=null;return value
+  }).catch(error=>{
+   failure=error;until=now()+(error.wait||20)*1000;throw error
+  }).finally(()=>{pending=null})
+  return pending
+ }
+}
+async function* assetStream(file,signal){
+ const target=await assetURL('v'+file.version,file.name,AbortSignal.any([signal,AbortSignal.timeout(25000)]),get)
+ const block=4*1024*1024
  async function chunk(start){
   const end=Math.min(start+block,file.size)-1
   for(let retry=0;retry<3&&!signal.aborted;retry++){
    try{
     const res=await get(target,{signal:AbortSignal.any([signal,AbortSignal.timeout(40000)]),redirect:'error',headers:{Range:'bytes='+start+'-'+end}})
     if(res.status!==206||res.headers.get('content-range')!=='bytes '+start+'-'+end+'/'+file.size){
-     await res.body?.cancel();throw Error()
+     await res.body?.cancel();if([403,429].includes(res.status))return null;throw Error()
     }
     const bytes=new Uint8Array(await res.arrayBuffer())
     if(bytes.length===end-start+1)return bytes
@@ -69,7 +105,7 @@ async function* assetStream(file,signal){
  const pending=[]
  let start=0
  while(pending.length||start<file.size){
-  while(pending.length<5&&start<file.size){pending.push(chunk(start));start+=block}
+  while(pending.length<3&&start<file.size){pending.push(chunk(start));start+=block}
   const bytes=await pending.shift()
   if(!bytes)throw Error('Incomplete release')
   yield bytes
@@ -78,7 +114,8 @@ async function* assetStream(file,signal){
 function install(app,remote){
  if(!process.env.ECHO_VIDEO_KEY)return
  const path=process.env.ECHO_STAGE_EXE,fs=require('node:fs')
- let latest,stamp=0,busy=false,verified=''
+ const check=cachedCheck()
+ let latest,busy=false,verified=''
  async function* save(file,signal){
   const hash=require('node:crypto').createHash('sha256')
   const fd=await fs.promises.open(path,'wx')
@@ -100,13 +137,11 @@ function install(app,remote){
   r.set('Cache-Control','no-store')
   try{
    if(q.params.op==='check'){
-    if(!latest||Date.now()-stamp>60000){
-     const res=await get('https://api.github.com/repos/'+repo+'/releases/latest',{signal:AbortSignal.timeout(15000),redirect:'error'})
-     if(!res.ok)return r.sendStatus([403,429].includes(res.status)?429:502)
-     try{latest=release(await res.json())}catch{return r.sendStatus(422)}
-     stamp=Date.now()
+    try{latest=await check()}catch(e){
+     if(e.wait)r.set('Retry-After',String(e.wait))
+     return r.sendStatus(e.status||502)
     }
-    return r.json({...latest,stage:!!path,ready:!!path&&verified===latest.digest})
+    return r.json({...latest,stage:!!path,ready:!!path&&latest.newer&&verified===latest.digest})
    }
    const file=latest
    if(!file?.newer||q.body?.name!==file.name||busy)return r.sendStatus(409)
@@ -129,4 +164,4 @@ function install(app,remote){
   }catch{if(!r.headersSent&&!r.destroyed)r.sendStatus(502);else r.destroy()}
  })
 }
-module.exports=Object.assign(install,{release,compare})
+module.exports=Object.assign(install,{release,compare,discover,cachedCheck,assetStream})

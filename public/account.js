@@ -196,7 +196,7 @@ function updateMenu(panel){
  box.append(check,download,git,status);panel.append(box)
  function render(){
   if(!box.isConnected){updates.views.delete(render);return}
-  status.textContent=updates.message||'EchoParty · v1.1.5'
+  status.textContent=updates.message||'EchoParty · v1.2.1'
   check.disabled=download.disabled=updates.busy
   download.hidden=!updates.asset?.newer
   download.textContent=updates.asset?.ready?L('重启并更新','重啟並更新','再起動して更新','Restart and update'):L('下载新版','下載新版','ダウンロード','Download update')
@@ -211,7 +211,7 @@ function updateMenu(panel){
  async function run(task){
   if(updates.busy)return
   updates.busy=true
-  try{await task()}catch(e){paint(({'429':'GitHub 请求过多，请稍后再试','422':'当前发布缺少适配的文件或校验值','409':'更新状态已变化，请重新检查','403':'请在本机客户端操作','401':'请重新登录','502':'无法连接 GitHub，请检查网络后重试','hash':'安装包校验失败，请重新下载'})[e.message]||L('更新失败，请重试或前往 GitHub 下载','更新失敗，請重試','更新できません。再試行してください','Update failed. Retry or visit GitHub.'))}
+  try{await task()}catch(e){paint(({'429':'GitHub 发布页暂时限流，请稍后重试或打开 GitHub 下载','422':'当前发布缺少适配的文件或校验值','409':'更新状态已变化，请重新检查','403':'请在本机客户端操作','401':'请重新登录','502':'无法连接 GitHub，请检查网络后重试','hash':'安装包校验失败，请重新下载'})[e.message]||L('更新失败，请重试或前往 GitHub 下载','更新失敗，請重試','更新できません。再試行してください','Update failed. Retry or visit GitHub.'))}
   finally{updates.busy=false;paint(updates.message)}
  }
  check.onclick=()=>run(async()=>{
