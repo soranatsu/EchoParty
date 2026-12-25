@@ -49,7 +49,7 @@ module.exports=(app,remote,user)=>{
   r.sendStatus(202)
  })
  app.get('/band/cache/:bv',(q,r)=>{
-  const file=app.locals.bandAudio?.(user(q),q.params.bv)
+  const file=app.locals.bandAudio?.(user(q),q.params.bv,q.query.cid)
   if(!file)return r.sendStatus(404)
   r.sendFile(file,{cacheControl:false})
  })

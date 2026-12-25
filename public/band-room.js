@@ -49,31 +49,57 @@
  }
  const originalStems={guitar:'吉他',left:'吉他 · 左侧',right:'吉他 · 右侧',bass:'贝斯',piano:'钢琴 / 键盘',drums:'鼓组',vocals:'人声',other:'其他'}
  // Resolve only files already present in this user's local library or cache.
- async function resolve(item){
+ let background=null
+ const folderKey=()=>'band-folder/'+prefix()
+ const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
+ async function folderTrack(item,dir){
+  if(!dir||await dir.queryPermission({mode:'read'})!=='granted')return
+  const bv=item.bv||item.biliAudio,title=norm(item.title),artist=norm(item.artist||item.author)
+  const matches=[]
+  for await(const handle of dir.values()){
+   if(handle.kind!=='file'||!/[.](mp3|flac|wav|m4a|mp4)$/i.test(handle.name))continue
+   const stem=handle.name.replace(/[.][^.]+$/,''),name=norm(stem)
+   const id=bv?stem.split(/[^a-zA-Z0-9]+/).includes(bv):item.id&&stem===String(item.id)
+   if(id||title&&artist&&(name===title+artist||name===artist+title)||title&&name===title&&item.duration>0)matches.push({handle,id})
+  }
+  const exact=matches.filter(m=>m.id),list=exact.length?exact:matches
+  if(list.length!==1)return
+  const f=await list[0].handle.getFile()
+  if(f.size>180000000||!f.size)return
+  if(!list[0].id&&item.duration>0){
+   const seconds=await durationOf(f)
+   if(!Number.isFinite(seconds)||Math.abs(seconds-item.duration)>3)return
+  }
+  return f
+ }
+ async function resolve(item,signal){
   if(!item)return
   if(item.demo)return (await fetch('/neon.wav')).blob()
   if(item.key){const saved=await library('get',item.key);return saved?.file||saved?.visual}
   const bv=item.bv||item.biliAudio
   const key=String(bv||item.id||'')
   if(!key)return
+  if(!bv&&typeof onlineMedia!=='undefined'&&onlineMedia.get(key) instanceof Blob)return onlineMedia.get(key)
   const queued=[...(a.queue||[])].find(x=>x.by===me&&x.file&&typeof x.file==='string'&&(bv?x.biliAudio===bv||x.bv===bv:!x.biliAudio&&String(x.id)===key))
   if(queued){
-   const res=await fetch('/audio/'+encodeURIComponent(queued.file))
+   if(typeof localFiles!=='undefined'&&localFiles.get(queued.file) instanceof Blob)return localFiles.get(queued.file)
+   const res=await fetch('/audio/'+encodeURIComponent(queued.file),{signal})
    if(res.ok)return res.blob()
   }
-  const keys=await library('getAllKeys')
+  const keys=await library('getAllKeys').catch(()=>[])
   for(const k of keys.reverse()){
    if(!k.startsWith(prefix()))continue
-   const meta=JSON.parse(k.slice(prefix().length))
+   let meta;try{meta=JSON.parse(k.slice(prefix().length))}catch{continue}
    if(String(meta[2])!==key&&(!bv||meta[0]!==item.title))continue
    const saved=await library('get',k)
    if(bv&&saved?.song?.bv!==bv&&saved?.song?.biliAudio!==bv&&String(meta[2])!==key)continue
    if(saved?.file||saved?.visual)return saved.file||saved.visual
   }
   if(/^BV[a-z0-9]{10}$/i.test(bv||'')){
-   const res=await fetch('/band/cache/'+bv,{headers:{'X-Echo-Band':'1'}})
+   const res=await fetch('/band/cache/'+bv+(item.cid?'?cid='+encodeURIComponent(item.cid):''),{signal,headers:{'X-Echo-Band':'1'}})
    if(res.ok)return res.blob()
   }
+  return folderTrack(item,await library('get',folderKey()))
  }
  window.addPractice=(parent,item)=>{
   const btn=document.createElement('button')
@@ -86,11 +112,12 @@
   const stems={...originalStems}
 
   if(playing||stream)return toast('请先暂停 KTV 并关麦，再进入本机练习')
+  if(background){background();if(item)toast('已返回现有任务，请先结束此任务再换歌');return}
   const d=document.createElement('dialog');d.id='bandLab'
-  d.innerHTML=`<div class="bandHead"><div><small>ECHOPARTY　 /　 STUDIO　·　分轨与读谱</small><h2>乐队练习室</h2></div><button id="bandExit">返回 KTV　×</button></div>
+  d.innerHTML=`<div class="bandHead"><div><small>ECHOPARTY　 /　 STUDIO　·　分轨与读谱</small><h2>乐队练习室</h2></div><div><button id="bandBackground" hidden>后台处理</button> <button id="bandExit">返回 KTV　×</button></div></div>
   <div id="bandIntro"><div class="bandArt"></div><h3>把想练的那一轨，留给自己</h3><p>六轨模型 + 声部分离 · 和声、弦乐、合成器为估计，可能串音</p>
   <label>吉他 <select id="bandGuitarCount"><option value="6">六弦</option><option value="7">七弦 · B1</option></select></label> <label>贝斯 <select id="bandBassCount"><option value="4">四弦</option><option value="5">五弦 · B0</option></select></label> <label>双吉他 <select id="bandRoles"><option value="roles">主音 / 节奏（估计）</option><option value="pan">左侧 / 右侧</option></select></label>
-  <input hidden id="bandFile" type="file" accept=".mp3,.flac,.wav,.mp4,.m4a"><button class="bandHot" id="bandChoose" disabled>选择音频 / MP4</button> <button id="bandProjectOpen">打开工程</button><input hidden type="file" id="bandProjectFile" accept=".echoband"> <button id="bandFind">搜索 / 网易云歌单</button><button hidden id="bandInstall">安装六轨模型</button><p id="bandSelected"></p>
+  <div class="bandSources"><input hidden id="bandFile" type="file" accept=".mp3,.flac,.wav,.mp4,.m4a"><button class="bandHot" id="bandChoose" disabled>选择音频 / MP4</button> <button id="bandProjectOpen">打开工程</button><input hidden type="file" id="bandProjectFile" accept=".echoband"> <button id="bandFind">搜索 / 网易云歌单</button><button hidden id="bandInstall">安装六轨模型</button><button id="bandFolder">连接本机曲库</button><button hidden id="bandForget">断开曲库</button></div><p id="bandSelected"></p>
   <p id="bandHint">WAV / FLAC / MP3 / MP4　·　最长 10 分钟　·　最大 180 MB</p>
   <progress hidden id="bandProgress" max="100"></progress></div>
   <div id="bandMix" hidden>
@@ -137,10 +164,22 @@
   const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
   const release=()=>{if(job){call(job+'/close','POST').catch(()=>{});job=''}}
   function pause(){run=false;video.pause();tracks.forEach(t=>t.media.pause());el('Play').textContent='播放'}
-  d.onclose=()=>{closed=true;stopCoach();cancelAnimationFrame(drawId);clearInterval(timer);pause();release();for(const url of urls)URL.revokeObjectURL(url);d.remove()}
+  const abort=new AbortController()
+  let processing=false
+  const badge=txt=>{if(background)entry.textContent='练习室 · '+txt}
+  el('Background').onclick=()=>{
+   if(!processing)return
+   background=()=>{
+    background=null;entry.textContent='乐队练习室';d.showModal()
+   }
+   badge('处理中');d.close('background')
+  }
+  d.onclose=()=>{
+   if(d.returnValue==='background'){d.returnValue='';return}
+   closed=true;abort.abort();stopCoach();cancelAnimationFrame(drawId);clearInterval(timer);pause();release();for(const url of urls)URL.revokeObjectURL(url);d.remove()}
   function mayExit(){return !dirty||confirm('校谱和节拍修改尚未保存，仍要退出吗？')}
-  el('Exit').onclick=()=>{if(mayExit())d.close()}
-  d.oncancel=e=>{if(!mayExit())e.preventDefault()}
+  el('Exit').onclick=()=>{if(mayExit())d.close('exit')}
+  d.oncancel=e=>{if(processing){e.preventDefault();el('Background').click()}else if(!mayExit())e.preventDefault()}
   for(const id of ['GuitarCount','BassCount']){
    const s=el(id)
    if(localStorage.getItem('band'+id)===s.options[1].value)s.selectedIndex=1
@@ -958,7 +997,7 @@
     const url=URL.createObjectURL(new Blob([data],{type:'audio/midi'}))
     urls.push(url);save(url,trackName(key)+'.mid')
    }
-   const animate=()=>{if(closed)return;draw(main.currentTime);drawId=requestAnimationFrame(animate)}
+   const animate=()=>{if(closed)return;if(d.open)draw(main.currentTime);drawId=requestAnimationFrame(animate)}
    animate()
    timer=setInterval(()=>{
     if(playing||stream){if(run)pause();if(inputStream)stopCoach()}
@@ -978,7 +1017,9 @@
     assets.video=src;video.src=URL.createObjectURL(src);urls.push(video.src);video.muted=true;video.hidden=false
     video.onerror=()=>{video.hidden=true}
    }
-   el('Roles').disabled=true;busy=true;el('ProjectOpen').disabled=true;el('Choose').disabled=true;el('Error').textContent=''
+   processing=true;el('Background').hidden=false;el('Exit').textContent='取消任务'
+   for(const id of ['Roles','GuitarCount','BassCount','Folder','Forget','Find'])el(id).disabled=true
+   busy=true;el('ProjectOpen').disabled=true;el('Choose').disabled=true;el('Error').textContent=''
    el('Progress').hidden=false;el('Name').textContent=item?.title||src.name||'练习音轨'
    try{
     const data=new FormData();data.append('guitars',el('Roles').value);data.append('guitarCount',el('GuitarCount').value);data.append('bassCount',el('BassCount').value);data.append('audio',src)
@@ -987,7 +1028,7 @@
     while(!closed){
      const {progress,error,levels:db}=await (await call(job)).json()
      if(error)throw Error(error)
-     el('Progress').value=progress;el('Hint').textContent=(progress<5?'解码音频':progress<65?'六轨分离与声部提取':progress<94?'Basic Pitch 识别音符':'融合音符与编排指法')+'　'+progress+'%'
+     badge(progress+'%');el('Progress').value=progress;el('Hint').textContent=(progress<5?'解码音频':progress<65?'六轨分离与声部提取':progress<94?'Basic Pitch 识别音符':'融合音符与编排指法')+'　'+progress+'%'
      if(progress===100){Object.assign(levelsDB,{extendedMix:false,guitars:null,dual:false,tuning:null,fusion:null,rawBpm:null},db);break}
      await wait(500)
     }
@@ -997,7 +1038,31 @@
      selectNotes(k)
     }))
     await mount()
-   }catch(e){fail(e);release();el('Hint').textContent='请返回 KTV 后重新进入练习室'}
+    badge('已完成')
+   }catch(e){fail(e);release();badge('处理失败');el('Hint').textContent='请返回 KTV 后重新进入练习室'}
+   finally{processing=false;el('Background').hidden=true;el('Exit').textContent='返回 KTV　×'}
+  }
+  el('Folder').hidden=!window.showDirectoryPicker
+  library('get',folderKey()).then(dir=>{if(dir)el('Forget').hidden=false}).catch(()=>{})
+  el('Forget').onclick=async()=>{
+   await library('delete',folderKey());el('Forget').hidden=true;el('Hint').textContent='已断开曲库，原文件保留'
+  }
+  el('Folder').onclick=async()=>{
+   try{
+    const dir=await window.showDirectoryPicker({mode:'read',id:'echo-band'})
+    await library('put',folderKey(),dir);el('Forget').hidden=false
+    el('Hint').textContent='已连接曲库 · 匹配当前目录下的曲名、歌手或 BV 号'
+    if(item&&!busy&&!el('Choose').disabled)await acquire()
+   }catch(e){if(e.name!=='AbortError')el('Hint').textContent='无法连接目录，请选择本机音频'}
+  }
+  async function acquire(){
+   el('Hint').textContent='正在匹配已授权曲库和当前缓存…'
+   el('Choose').disabled=el('Folder').disabled=el('ProjectOpen').disabled=true
+   const src=await resolve(item,abort.signal).catch(()=>null)
+   if(closed||busy)return
+   el('Choose').disabled=el('Folder').disabled=el('ProjectOpen').disabled=false
+   if(src)return analyze(src)
+   el('Hint').textContent='没有找到该版本的可用缓存。连接曲库可按歌名和时长、歌手或 BV 号自动匹配，也可选择本地音频或 MP4。'
   }
   async function setup(){
    try{
@@ -1007,16 +1072,12 @@
      el('Install').hidden=st.installing||st.available||!st.supported
      if(!st.supported&&!st.available){
       el('Hint').textContent='本机可打开已保存的练习工程。新音频分析请使用 Windows x64 桌面版。'
-      el('Find').hidden=el('Roles').disabled=true
+      el('Folder').hidden=el('Find').hidden=el('Roles').disabled=true
       return
      }
      if(st.available){
       el('Choose').disabled=false;el('Hint').textContent='MP4 / WAV / FLAC / MP3 · 10 分钟以内 · 180 MB'
-      if(item){
-       const src=await resolve(item).catch(()=>null)
-       if(src)return analyze(src)
-       el('Hint').textContent='没有找到本机音轨，请选择该版本的本地音频或 MP4。'
-      }
+      if(item)await acquire()
       return
      }
      if(!st.installing){el('Hint').textContent=st.issue||'首次安装下载约 410 MB，建议预留 3 GB 空间。仅需一次。';return}

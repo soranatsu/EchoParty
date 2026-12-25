@@ -106,3 +106,6 @@
 #bandLab.reading #bandMix>details:not([open]) summary{padding:2px 0}
 #bandLab.reading #bandMix>details[open] summary{margin:0 0 6px}
 #bandLab #bandPaper{max-height:65dvh;scrollbar-color:#8792a9 #e7e6e2}
+#bandLab .bandSources{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin:20px auto 0}
+#bandLab .bandSources #bandChoose{margin:0}
+#bandLab #bandBackground{background:#70efd5;color:#112221;font-weight:700}

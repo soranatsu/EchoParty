@@ -7,7 +7,10 @@ module.exports=function install(app,remote,user,dataDir){
  if(!secret)return
  const dir=fs.mkdtempSync(path.join(path.resolve(dataDir),'video-session-'))
  const jobs=new Map(),files=new Map()
- app.locals.bandAudio=(owner,bv)=>[...files.values()].reverse().find(j=>j.owner===owner&&j.bv===bv&&j.kind==='audio')?.dest
+ app.locals.bandAudio=(owner,bv,cid)=>{
+  const hits=[...files.values()].filter(j=>j.owner===owner&&j.bv===bv&&j.kind==='audio'&&(!cid||String(j.cid)===cid))
+  return new Set(hits.map(j=>j.cid)).size===1?hits.at(-1).dest:undefined
+ }
  const limit=10*1024**3
  let reserved=0
  const local=q=>remote.local(q)&&!remote.external(q)&&q.socket.remoteAddress==='127.0.0.1'
@@ -79,7 +82,7 @@ module.exports=function install(app,remote,user,dataDir){
   if(!j){
    if(jobs.size-files.size>=8)return r.sendStatus(429)
    const token=crypto.randomBytes(16).toString('hex')
-   j={owner,bv,kind,id:token,ctrl:new AbortController(),dest:path.join(dir,token+'.mp4'),clients:new Set(),
+   j={owner,bv,cid,kind,id:token,ctrl:new AbortController(),dest:path.join(dir,token+'.mp4'),clients:new Set(),
     report(data){this.progress=data;for(const client of this.clients)client.write(JSON.stringify(data)+'\n')}}
    jobs.set(key,j)
    j.done=download(j,urls,bv).then(()=>({src:'/echo-media/'+token}),e=>{
