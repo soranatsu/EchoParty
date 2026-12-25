@@ -153,7 +153,15 @@ def main():
         source={'vocals':'leadvoice','other':'residue'}.get(stem,stem) if levels.get('extendedMix') else stem
         wav=args.output/(source+'.wav')
         with sf.SoundFile(wav) as audio:
-            energy=sum(float(np.sum(block**2)) for block in audio.blocks(blocksize=65536))
+            # The third strongest 250 ms window also catches short instrumental breaks.
+            energy=0.0
+            powers=[]
+            for block in audio.blocks(blocksize=audio.samplerate//4):
+                power=float(np.sum(block**2))
+                energy+=power
+                if len(block)>=audio.samplerate//5:powers.append(power/block.size)
+            if len(powers)>=3:
+                levels.setdefault('sustainedDb',{})[stem]=round(float(10*np.log10(max(1e-12,sorted(powers)[-3]))),2)
             levels[stem]=round(float(10*np.log10(max(1e-12,energy/(len(audio)*audio.channels)))),2)
         if stem in ('guitar','left','right'):
             report=levels['fusion'][stem]={}

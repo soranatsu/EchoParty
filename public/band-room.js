@@ -124,12 +124,13 @@
   <button id="bandFocus" aria-pressed="true">专注读谱</button>
   <video id="bandVideo" hidden muted playsinline></video><strong id="bandName"></strong> <button id="bandProjectSave" title="含音轨及所选视频，仅存本机">保存工程</button> <small id="bandProjectState"></small>
   <div class="bandTransport"><button class="bandHot" id="bandPlay">播放</button><span id="bandTime"></span><input aria-label="进度" id="bandSeek" type="range" value="0" min="0" step=".01"><select aria-label="速度" id="bandRate"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option></select><button id="bandA">设 A</button><button id="bandB">设 B</button><button id="bandClear">清除循环</button></div>
+  <button id="bandAll" aria-pressed="false">显示全部声部</button><span id="bandEmpty" hidden>未检出清晰声部，可展开全部手动核对。</span>
   <details><summary>分轨混音　<span id="bandSpace"></span></summary>
   <button id="bandSplit">拆分双吉他</button><div id="bandTracks"></div></details>
   <details><summary>速度与拍号</summary><div class="bandTransport"><label>♩ BPM <input type="number" id="bandBpm" min="30" max="320" step=".1"></label>
   <select id="bandFactor" aria-label="调整速度计数"><option value="">速度倍率</option><option value="0.5">× ½</option><option value="0.66666667">× ⅔</option><option value="1.5">× 1.5</option><option value="2">× 2</option><option value="3">× 3</option></select><select id="bandMeter" aria-label="拍号"></select><input id="bandGroup" aria-label="强拍分组" placeholder="分组 2+2+3" style="width:108px" maxlength="31"><button id="bandMark">此处设强拍 / 变拍</button><button id="bandAuto">恢复自动</button>
   <button id="bandGuess" hidden></button><span id="bandMeterNow"></span></div><span id="bandConfirm" role="status"></span><div id="bandMarks"></div></details>
-  <div class="bandTransport"><select id="bandInstrument" aria-label="谱面"><option value="guitar">吉他六线谱</option><option value="left">左吉他 TAB</option><option value="right">右吉他 TAB</option><option value="piano">钢琴双谱表</option><option value="drums">鼓组谱</option><option value="vocals">人声旋律</option><option value="harmony">和声候选 · 人声</option><option value="other">其他 · 混合旋律</option><option value="strings">弦乐</option><option value="synth">电子 / 其他 · 复音候选</option><option value="pad">铺底候选 · 长音</option><option value="bass">贝斯四线谱</option></select><button id="bandSolo">独听此轨</button><small id="bandWeak"></small><select aria-label="显示范围" id="bandScale"><option value="4">2 秒</option><option selected value="8">4 秒</option><option value="16">8 秒</option></select><select id="bandDetail" aria-label="谱面筛选"><option value="0">完整音符</option><option value="0.15">精简 · ≥150 ms</option><option value="0.225">长音 · ≥225 ms</option></select><span id="bandCount"></span><span id="bandBeat"></span><button id="bandTxt">导出 TAB</button><button id="bandMidi">导出 MIDI</button></div>
+  <section id="bandScores"><div class="bandTransport"><select id="bandInstrument" aria-label="谱面"><option value="guitar">吉他六线谱</option><option value="left">左吉他 TAB</option><option value="right">右吉他 TAB</option><option value="piano">钢琴双谱表</option><option value="drums">鼓组谱</option><option value="vocals">人声旋律</option><option value="harmony">和声候选 · 人声</option><option value="other">其他 · 混合旋律</option><option value="strings">弦乐</option><option value="synth">电子 / 其他 · 复音候选</option><option value="pad">铺底候选 · 长音</option><option value="bass">贝斯四线谱</option></select><button id="bandSolo">独听此轨</button><small id="bandWeak"></small><select aria-label="显示范围" id="bandScale"><option value="4">2 秒</option><option selected value="8">4 秒</option><option value="16">8 秒</option></select><select id="bandDetail" aria-label="谱面筛选"><option value="0">完整音符</option><option value="0.15">精简 · ≥150 ms</option><option value="0.225">长音 · ≥225 ms</option></select><span id="bandCount"></span><span id="bandBeat"></span><button id="bandTxt">导出 TAB</button><button id="bandMidi">导出 MIDI</button></div>
   <div class="bandTransport"><button id="bandSheet" aria-pressed="true">标准谱</button><button id="bandRoll">滚动练习</button><button id="bandOverview">乐队总谱</button><button id="bandEdit">校谱</button><button id="bandUndo" disabled>撤销</button><button id="bandRedo" disabled>重做</button><small hidden id="bandEditHelp">点音符修改，点空白处补录。第一弦在最上方。</small></div>
   <div hidden id="bandChoices" class="bandTransport"></div><div hidden id="bandEditor" class="bandTransport">
    <label>起音 / 秒 <input type="number" id="bandStart" step=".001" min="0"></label>
@@ -148,7 +149,7 @@
   <div id="bandPaper"><div id="bandInk"></div><div id="bandCursor"></div></div></div>
   <canvas id="bandCanvas"></canvas>
   <div class="bandTransport"><button id="bandListen">开始跟弹</button><label>补偿 <input type="number" min="0" max="600" step="10" value="0" id="bandLag"> ms</label><span id="bandFeedback">本机麦克风 / 声卡 · 请戴耳机</span></div>
-  <small>主音 / 节奏为自动估计。和声从人声估计，弦乐与合成器从其他伴奏估计，可能串音。鼓谱区分底鼓、军鼓和镲。点击谱面跳转。自动指法仅供参考。退出后清理临时分轨，请先导出。</small></div>
+  </section><small>声部和谱面由本机估计，可能串音。隐藏声部不影响混音。退出前请先保存工程。</small></div>
   <p id="bandError" role="status"></p>`
   document.body.append(d);d.showModal()
   const el=id=>d.querySelector('#band'+id)
@@ -190,7 +191,7 @@
    showSolo()
    const solo=tracks.some(t=>t.solo)
    for(const t of tracks){
-    t.media.muted=t.row.hidden||t.mute||solo&&!t.solo
+    t.media.muted=inactive(t.key)||t.mute||solo&&!t.solo
     t.row.classList.toggle('off',t.media.muted)
     for(const key of ['solo','mute'])t.row.querySelector('.'+key).setAttribute('aria-pressed',t[key])
    }
@@ -237,7 +238,7 @@
    if(main.paused||main.seeking)return
    const rate=main.playbackRate
    const at=main.currentTime-rate*(meter.fftSize/2/inputCtx.sampleRate+Number(el('Lag').value)/1000)
-   const groups=tabs[el('Instrument').value]
+   const groups=tabs[keyNow()]
    meter.getFloatTimeDomainData(frames)
    let power=0;for(const f of frames)power+=f*f
    power=Math.sqrt(power/frames.length)
@@ -412,7 +413,7 @@
    }
   }
   function refreshCount(){
-   const key=el('Instrument').value
+   const key=keyNow()
    const rep=levelsDB.fusion?.[key]
    el('Analysis').textContent=(levelsDB.dual?'双模型 · 吉他频谱 + Basic Pitch':'频谱分析')+
     (rep?.candidates?'　共同检出 '+rep.confirmed+' · 疑似泛音过滤 '+rep.partials+' · 孤立高音过滤 '+rep.outliers+' · 补回 '+rep.recovered:'')+
@@ -429,12 +430,13 @@
    el('Instrument').onchange()
   }
   function draw(time,force=false){
+   if(!visible.size)return
    updateGrid(time)
    if(pageView&&!overview&&!editing){
     if(!el('Page').hidden)drawPage(time)
     return
    }
-   const key=el('Instrument').value,canvas=el('Canvas'),pen=canvas.getContext('2d')
+   const key=keyNow(),canvas=el('Canvas'),pen=canvas.getContext('2d')
    const piano=key==='piano',staff=piano||key==='vocals'||extra.includes(key),drum=key==='drums'
    const width=canvas.clientWidth,height=piano?318:staff?244:drum?180:tuning(key)?.length===7?245:216
    if(!width||(!force&&lastDraw===time&&width===canvas.w))return
@@ -521,10 +523,10 @@
   let restored=false
   // Compact score uses the same time axis, tempo grid and corrected events as the part.
   const lanes=['left','right','bass','piano','drums','vocals']
-  const overviewKeys=()=>levelsDB.extendedMix?[...lanes,'harmony','strings','synth','other']:lanes
+  const overviewKeys=()=>[...(visible.has('left')&&visible.has('right')?['left','right']:['guitar']),'bass','piano','drums','vocals','harmony','strings','synth','other'].filter(k=>visible.has(k))
   const colors=['#79ead5','#91baff','#ffaf86','#f195ca','#ffc56b','#afa2ff','#f7abb8','#e6d080','#6dc7ed','#bfbacb']
   const tuning=(k,db=levelsDB)=>k==='bass'?(db.tuning?.bass?.strings||[43,38,33,28]):['guitar','left','right'].includes(k)?(db.tuning?.guitar?.strings||[64,59,55,50,45,40]):null
-  const keyNow=()=>el('Instrument').value
+  const keyNow=()=>el('Instrument').value||'guitar'
   let overview=false,editing=false,selected=null,dirty=false
   let targets=[],undo=[],redo=[]
 
@@ -766,6 +768,7 @@
    if(!src.length)return
    const {key,rows}=src.pop()
    dest.push({key,rows:unfiltered[key]})
+   if(!visible.has(key))el('All').click()
    el('Instrument').value=key;el('Instrument').onchange()
    redrawEdits(key,rows)
   }
@@ -861,7 +864,7 @@
     if(assets.video){video.src=blobURL(assets.video);video.hidden=false;video.muted=true;video.onerror=()=>video.hidden=true}
     await mount()
     if(closed)return
-    if(p.splitMode)el('Split').click()
+    if(p.splitMode&&!el('Split').hidden)el('Split').click()
     tracks.forEach((t,i)=>{
      const [vol,solo,mute]=p.mixer[i]
      const gain=t.row.querySelector('input');gain.value=vol*100;gain.oninput()
@@ -869,7 +872,7 @@
     })
     levels()
     ;['Rate','Scale','Detail','Lag'].forEach((id,i)=>el(id).value=p.settings[i])
-    el('Rate').onchange();el('Instrument').value=p.key;el('Detail').onchange()
+    el('Rate').onchange();if(visible.has(p.key))el('Instrument').value=p.key;el('Detail').onchange()
     changes.push(...p.changes);renderMarks();auto=!!p.auto;changeBpm(p.bpm)
     A=p.A;B=p.B
     if(A!==null)el('A').textContent='A '+A.toFixed(1)
@@ -908,14 +911,62 @@
    dirty=true;auto=false;changeBpm(v);el('Error').textContent=''
   }
   el('Scale').onchange=()=>{lastDraw=-1}
+  const visible=new Set()
+  let all=false,options=[],detected=new Set()
+  const side=k=>k==='left'||k==='right'
+  const inactive=k=>side(k)?!splitMode:k==='guitar'&&splitMode
+  function detectParts(){
+   const keys=Object.keys(stems)
+   const loudest=Math.max(-90,...keys.map(k=>Number.isFinite(levelsDB[k])?levelsDB[k]:-120))
+   const detected=new Set()
+   for(const k of keys){
+    const level=levelsDB[k],peak=levelsDB.sustainedDb?.[k],notes=unfiltered[k]
+    const sustained=Number.isFinite(peak)&&peak>=Math.max(-47,loudest-24)
+    const strong=Number.isFinite(level)&&level>=Math.max(-54,loudest-32)
+    const evidence=notes.length>=3||notes.some(r=>r[1]>=.45)
+    if((strong||sustained)&&(evidence||(!extra.includes(k)&&level>=Math.max(-42,loudest-17)))||
+       (!Number.isFinite(level)&&evidence))detected.add(k)
+   }
+   // Left and right can be two copies of a single mono guitar.
+   if(!detected.has('guitar')||!detected.has('left')||!detected.has('right')||!(levelsDB.stereo>=.10)){
+    detected.delete('left');detected.delete('right')
+   }
+   return detected
+  }
+  function rowsVisible(){
+   for(const t of tracks){
+    t.row.hidden=!visible.has(t.key)||inactive(t.key)
+    if(t.row.hidden)t.solo=false
+   }
+   el('Split').hidden=el('Space').hidden=!visible.has('left')||!visible.has('right')
+  }
+  function filterParts(){
+   const previous=keyNow()
+   visible.clear()
+   for(const o of options)if(all||detected.has(o.value))visible.add(o.value)
+   el('Instrument').replaceChildren(...options.filter(o=>visible.has(o.value)))
+   if(visible.has(previous))el('Instrument').value=previous
+   if(!visible.has('left'))splitMode=false
+   el('Split').textContent=splitMode?'合并吉他':'拆分双吉他'
+   el('Scores').hidden=!visible.size
+   el('Empty').hidden=!!visible.size
+   el('All').textContent=all?'只看已识别':'显示全部声部'
+   el('All').setAttribute('aria-pressed',all)
+   el('Tracks').closest('details').hidden=!visible.size
+   rowsVisible()
+   lastDraw=-1
+  }
+  el('All').onclick=()=>{
+   if(editing)el('Edit').click()
+   if(overview)el('Overview').click()
+   all=!all;filterParts();levels()
+   if(!visible.size)stopCoach()
+   el('Instrument').onchange()
+  }
   el('Split').onclick=()=>{
    splitMode=!splitMode
    el('Split').textContent=splitMode?'合并吉他':'拆分双吉他'
-   for(const t of tracks){
-    const side=['left','right'].includes(t.key)
-    t.row.hidden=side?!splitMode:t.key==='guitar'&&splitMode
-    if(t.row.hidden)t.solo=false
-   }
+   rowsVisible()
    levels()
   }
   el('Jump').onchange=()=>{const b=bars[el('Jump').valueAsNumber-1];if(b)seek(b.start+.00001);else el('Jump').value=measure+1}
@@ -946,7 +997,8 @@
   }
   function ready(){
    const main=tracks[0].media,bar=el('Seek')
-   for(const t of tracks)t.row.hidden=['left','right'].includes(t.key)
+   options=[...el('Instrument').options].filter(o=>!o.hidden)
+   detected=detectParts();filterParts()
    el('Space').textContent=levelsDB.guitars?.mode==='roles'?'主音 / 节奏为估计，齐奏和失真段可能串音':'吉他偏侧能量 '+Math.round(levelsDB.stereo*100)+'%'+(levelsDB.stereo<.1?' · 左右相似，建议合并':'')
    changeBpm(levelsDB.bpm);refreshCount()
    engine.then(()=>{if(!closed){loaded=true;syncView()}}).catch(()=>{pageView=false;syncView();fail(Error('标准谱引擎未加载，请使用滚动练习'))})
@@ -970,7 +1022,7 @@
     showSolo();if(follow&&!currentTrack()){for(const t of tracks)t.solo=false;levels()}
     if(follow&&currentTrack()&&!currentTrack().solo)el('Solo').click()
     clearEditor()
-    const key=el('Instrument').value
+    const key=keyNow()
     refreshCount()
     el('Txt').hidden=!tuning(key)
     el('Listen').disabled=key==='drums'
@@ -978,7 +1030,7 @@
     resetCoach(main.currentTime);draw(main.currentTime,true)
    }
    el('Txt').onclick=()=>{
-    const key=el('Instrument').value,groups=tabs[key],strings=tuning(key)||[]
+    const key=keyNow(),groups=tabs[key],strings=tuning(key)||[]
     const lines=[key+' | '+tuneText(key),'弦序由高至低 · 数字为品位 · 橙色大跳请核对 · 时间单位秒','H 击弦 / P 勾弦 / B 推弦 / PM 闷音 / TH 右手点触泛音 / PH 人工泛音']
     for(let j=0;j<groups.length;j+=10){
      const part=groups.slice(j,j+10)
@@ -991,12 +1043,13 @@
     urls.push(url);save(url,trackName(key)+'.txt')
    }
    el('Midi').onclick=()=>{
-    const key=el('Instrument').value,notes=metaNotes[key]
+    const key=keyNow(),notes=metaNotes[key]
     if(!notes?.length)return fail(Error('此轨没有检测到可导出的音符'))
     const data=transcribedMidi(notes,key==='drums',levelsDB,changes,auto,bpm)
     const url=URL.createObjectURL(new Blob([data],{type:'audio/midi'}))
     urls.push(url);save(url,trackName(key)+'.mid')
    }
+   el('Instrument').onchange()
    const animate=()=>{if(closed)return;if(d.open)draw(main.currentTime);drawId=requestAnimationFrame(animate)}
    animate()
    timer=setInterval(()=>{

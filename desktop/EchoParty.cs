@@ -427,14 +427,14 @@ class PartyWindow:Form {
       await Task.Delay(500);
       if(await core.ExecuteScriptAsync("Boolean(!$('bandMix').hidden||$('bandError').textContent)")=="true")break;
      }
-     if(await core.ExecuteScriptAsync("Boolean(!$('bandMix').hidden&&document.querySelectorAll('.bandRow:not([hidden])').length===9&&$('bandAnalysis').textContent.includes('双模型'))")!="true")throw new Exception("扩展分轨验证失败");
+     if(await core.ExecuteScriptAsync("Boolean(!$('bandMix').hidden&&document.querySelectorAll('.bandRow:not([hidden])').length>0&&document.querySelectorAll('.bandRow').length===11&&$('bandAnalysis').textContent.includes('双模型'))")!="true")throw new Exception("扩展分轨验证失败");
      for(int retry=0;retry<30;retry++){
-      if(await core.ExecuteScriptAsync("Boolean($('bandInk').querySelector('svg')&&$('bandInstrument').options.length===12)")=="true")break;
+      if(await core.ExecuteScriptAsync("Boolean($('bandInk').querySelector('svg')&&$('bandInstrument').options.length>0&&$('bandInstrument').options.length<12)")=="true")break;
       await Task.Delay(200);
      }
-     if(await core.ExecuteScriptAsync("Boolean($('bandInk').querySelector('svg')&&$('bandInstrument').options.length===12)")!="true")throw new Exception("标准谱验证失败");
+     if(await core.ExecuteScriptAsync("Boolean($('bandInk').querySelector('svg')&&$('bandInstrument').options.length>0&&$('bandInstrument').options.length<12)")!="true")throw new Exception("标准谱验证失败");
      await core.ExecuteScriptAsync("$('bandExit').click()");
-     line+=" Band nine stems + dual + standard notation OK";
+     line+=" Band detected stems + dual + standard notation OK";
     }
     if(await core.ExecuteScriptAsync("Boolean($('stage').classList.contains('albumMode') && parseFloat(getComputedStyle($('line')).fontSize)>parseFloat(getComputedStyle($('next')).fontSize))")!="true")throw new Exception("当前歌词字号异常");
     if(await core.ExecuteScriptAsync("(()=>{$('keyDown').click(); const ok=guideKey()===-1 && appliedKey===0 && requestedKey===0; $('keyReset').click(); return ok && guideKey()===0})()")!="true")throw new Exception("个人演唱标准校验失败");
