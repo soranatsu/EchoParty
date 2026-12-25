@@ -196,7 +196,7 @@ function updateMenu(panel){
  box.append(check,download,git,status);panel.append(box)
  function render(){
   if(!box.isConnected){updates.views.delete(render);return}
-  status.textContent=updates.message||'EchoParty · v1.2.3'
+  status.textContent=updates.message||'EchoParty · v1.2.4'
   check.disabled=download.disabled=updates.busy
   download.hidden=!updates.asset?.newer
   download.textContent=updates.asset?.ready?L('重启并更新','重啟並更新','再起動して更新','Restart and update'):L('下载新版','下載新版','ダウンロード','Download update')
