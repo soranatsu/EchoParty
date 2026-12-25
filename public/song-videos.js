@@ -65,7 +65,7 @@ function songVideoSearch(box,query,{select,artist='',duration=0}={}){
     const song={bv:item.bv,title:item.title,artist:item.author,duration:item.duration,pic:item.pic,searchTitle:original}
     matchBili(song)
    }
-   actions.append(b)
+   actions.append(b);if(!select)window.addPractice?.(actions,item)
    row.append(coverArt(item,true),details,actions);list.append(row)
   }
   load.hidden=!more;load.disabled=false;load.textContent=L('加载更多','載入更多','もっと見る','Load more')

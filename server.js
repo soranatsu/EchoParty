@@ -85,6 +85,7 @@ app.get('/me',(q,r,next)=>{
 require('./desktop/updates')(app,remote)
 app.use((q,r,n)=>user(q)?n():r.sendStatus(401))
 require('./desktop/video-cache')(app,remote,user,dataDir)
+require('./desktop/band')(app,remote,user)
 app.post('/cloud-profile',limit({windowMs:60000,limit:60}),(q,r)=>{
  r.set('Cache-Control','private, no-store')
  const name=user(q),guest=name.includes('·')

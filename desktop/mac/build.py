@@ -42,7 +42,7 @@ else:
 shutil.copy('desktop/runtime/Node-LICENSE.txt',res)
 svc=res/'service'
 (svc/'desktop').mkdir(parents=True)
-for file in 'package.json server.js launch.js bili-audio.js remote.js relay-host.js lan.js watch-catalog.js watch-room.js desktop/updates.js desktop/video-cache.js desktop/startup.js desktop/separate.js'.split():
+for file in 'package.json server.js launch.js bili-audio.js remote.js relay-host.js lan.js watch-catalog.js watch-room.js desktop/updates.js desktop/band.js desktop/video-cache.js desktop/startup.js desktop/separate.js'.split():
     shutil.copyfile(file,svc/file)
 shutil.copytree('public',svc/'public')
 skip={'@tensorflow','@esbuild','esbuild','@webgpu','@tensorflow-models','@spotify','typescript','playwright-core','.bin','@types'}

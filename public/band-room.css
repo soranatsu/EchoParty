@@ -1,0 +1,79 @@
+#bandRoom{color:#89f0dc;background:#143139;white-space:nowrap}
+#bandLab{width:min(1060px,96vw);max-width:96vw;max-height:94dvh;overflow:auto;margin:auto;padding:24px 30px;background:linear-gradient(145deg,#222039,#131420 60%);color:#f8f7ff;border:1px solid #494460;border-radius:22px;box-shadow:0 18px 70px #050514aa;text-align:left;font:15px/1.45 "Segoe UI","Microsoft YaHei",sans-serif}
+#bandLab::backdrop{background:#070513dc;backdrop-filter:blur(12px)}
+#bandLab [hidden]{display:none!important}
+#bandLab button,#bandLab select{min-width:0;font-size:14px;background:#322e46;color:white;border:1px solid transparent;border-radius:9px;padding:7px 14px;cursor:pointer}
+#bandLab button:hover{border-color:#87ebd0}
+#bandLab .bandHead,#bandLab .bandTransport{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#bandLab .bandHead{justify-content:space-between;margin-bottom:14px}
+#bandLab h2{margin:0;font-size:29px;letter-spacing:1px}
+#bandLab .bandHead small{font-weight:bold;letter-spacing:3px;color:#7befd3}
+#bandLab small,#bandLab p,#bandLab span{color:#bbbad3}
+#bandLab .bandHot,#bandLab button[aria-pressed=true]{background:#70efd5;color:#0d2521;font-weight:bold}
+#bandLab #bandIntro{text-align:center;padding:54px 0}
+#bandLab #bandIntro h3{font-size:26px;margin:26px 0 0}
+#bandLab #bandChoose{margin:22px auto 0;padding:13px 26px;font-size:17px}
+#bandLab .bandArt{display:flex;align-items:center;justify-content:center;gap:5px;height:70px}
+#bandLab .bandArt i{width:6px;background:linear-gradient(#82fada,#9985ff);border-radius:4px}
+#bandLab .bandTransport{margin:10px 0;font-variant-numeric:tabular-nums}
+#bandLab .bandTransport span{font-size:13px}
+#bandLab input[type=range]{flex:1;width:100%;min-width:55px;accent-color:#7bf1d4}
+#bandLab #bandName{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#e9ddff}
+#bandLab .bandRow{display:grid;align-items:center;grid-template-columns:112px 60px 60px 1fr 48px 92px;gap:10px;border-bottom:1px solid #ffffff12;padding:6px 0}
+#bandLab .bandRow b{border-left:4px solid var(--accent,#e0a5ff);padding-left:10px}
+#bandLab .bandRow:nth-child(2){--accent:#81f0d7}
+#bandLab .bandRow:nth-child(3){--accent:#78b5fe}
+#bandLab .bandRow:nth-child(4){--accent:#ffc689}
+#bandLab .bandRow:nth-child(5){--accent:#ff89bc}
+#bandLab .bandRow:nth-child(6){--accent:#b8b6d5}
+#bandLab .bandRow.off b,#bandLab .bandRow.off input{opacity:.38}
+#bandLab .bandRow button{padding:5px 7px}
+#bandLab #bandTracks{margin:14px 0 20px}
+#bandLab #bandTxt{margin-left:auto}
+#bandLab #bandTab{display:grid;grid-template-columns:26px repeat(12,minmax(48px,1fr));overflow-x:auto;color:#eae4ff;background:#0d0d19;padding:10px;border-radius:12px;margin:10px 0}
+#bandLab #bandTab button{display:block;padding:0;background:transparent;border:0}
+#bandLab #bandTab button:hover,#bandLab #bandTab button.lit{background:#21494b}
+#bandLab #bandTab b{display:block;line-height:21px;min-height:21px;font-family:monospace}
+#bandLab #bandTab button b{background:linear-gradient(transparent 48%,#53546a 48% 53%,transparent 53%);text-align:center}
+#bandLab #bandTab em{font:700 15px monospace;background:#28243b;color:#ffcced;border-radius:5px;padding:1px 5px}
+#bandLab #bandTab .lit em{background:#7bf1d4;color:#0b2320}
+#bandLab #bandError{color:#ffa7b9;margin:5px 0}
+#bandLab progress{accent-color:#7bf1d4;width:75%}
+@media(max-width:760px){#bandLab{padding:14px}#bandLab .bandRow{grid-template-columns:82px 48px 48px 1fr 38px 68px;gap:4px;font-size:12px}#bandLab .bandRow button{padding:5px 2px;font-size:12px}}
+#bandLab{width:min(1240px,97vw);padding:16px 24px}
+#bandLab .bandHead{margin-bottom:6px}
+#bandLab #bandCanvas{display:block;width:100%;cursor:crosshair;border-radius:12px}
+#bandLab input[type=number]{width:74px;color:#95fae4;background:#171727;border:1px solid #4a4962;border-radius:7px;padding:6px}
+#bandLab summary{cursor:pointer;margin:6px 0}
+#bandLab #bandVideo{float:right;width:36%;max-height:235px;background:black;margin:4px 0 10px 14px;border-radius:12px}
+#bandLab #bandTracks{margin:6px 0}
+#bandLab .bandRow{padding:3px 0;grid-template-columns:98px 54px 54px 1fr 45px 78px}
+#bandLab .bandRow button{padding:3px 5px}
+#bandLab .bandTransport{margin:6px 0;gap:7px}
+#bandLab #bandListen[aria-pressed=true]{color:#18201f;background:#86f2db}
+#bandLab #bandBpm{font-weight:bold}
+#bandLab #bandBeat{color:#8ce7d9}
+#bandLab #bandMarks{display:flex;gap:5px;overflow:auto}
+#bandLab #bandMarks button{font-size:12px;white-space:nowrap}
+#bandLab #bandError:empty{display:none}
+#bandLab details{min-height:28px}
+#bandLab details+div{clear:both}
+#bandLab button:disabled{opacity:.52}
+#body .bandAction{color:#8df6e0;background:#183d3c;white-space:nowrap}
+@media(max-width:990px){#bandLab #bandVideo{float:none;width:100%;max-height:160px}#bandLab .bandRow{grid-template-columns:85px 45px 45px minmax(50px,1fr) 44px 70px}}
+#bandLab #bandEditor{padding:12px;background:#201f35;border-left:3px solid #78ebd2;gap:8px}
+#bandLab #bandEditor input{width:78px;font-variant-numeric:tabular-nums}
+#bandLab #bandEditor #bandString,#bandLab #bandEditor #bandFret{width:52px}
+#bandLab #bandRemove{color:#ffb3c5}
+#bandLab #bandProjectSave{color:#89f0dc}
+#bandLab #bandProjectState{font-size:12px}
+#bandLab #bandError{color:#ffb3c5}
+#bandLab #bandOverview[aria-pressed=true],#bandLab #bandEdit[aria-pressed=true]{color:#09261f!important;opacity:1!important;background:#77efd4!important}
+#bandLab #bandEditor small{color:#ffba87}
+#bandLab #bandName{display:inline-block;max-width:55%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:middle}
+#bandLab.scoreMode #bandVideo{max-height:140px;width:24%}
+#bandLab.scoreMode .bandTransport{margin:5px 0}
+#bandLab.scoreMode .bandHead{margin-bottom:5px}
+#bandLab #bandFretInfo{padding:8px 12px;background:#17172b;border-radius:10px 10px 0 0;font-size:13px;font-variant-numeric:tabular-nums}
+#bandLab #bandPosition{display:block;color:#79eed4;min-height:20px;white-space:nowrap;overflow-x:auto}
+#bandLab #bandChoices{color:#83efda}

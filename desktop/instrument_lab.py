@@ -1,0 +1,179 @@
+"""Offline experiment for an existing local mix. Never use the room server."""
+import argparse, csv, json, struct
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+from scipy.signal import resample_poly
+from scipy.ndimage import median_filter
+from contextlib import ExitStack
+
+SR=44100
+
+def split(src, dest, six=False):
+    import torch, torchaudio
+    device="cuda" if torch.cuda.is_available() else "cpu"
+    if six:
+        import os,hashlib,sys
+        root=Path(os.environ["EP_BAND"])
+        sys.path.insert(0,str(root/"lib"))
+        from demucs.states import load_model
+        weights=root/"models"/"six.th"
+        if hashlib.sha256(weights.read_bytes()).hexdigest()!="34c22ccb381c6f9fdbf324f04e1e2fe21aaaf293f5ded163a162697ff9a02ddd":
+            raise ValueError("Six stem model checksum failed")
+        model=load_model(torch.load(weights,map_location="cpu",weights_only=False)).eval().to(device)
+        if set(model.sources)!={"drums","bass","other","vocals","guitar","piano"}: raise ValueError("Unexpected stems")
+    else:
+        bundle=torchaudio.pipelines.HDEMUCS_HIGH_MUSDB_PLUS
+        assert bundle.sample_rate==SR
+        model=bundle.get_model().eval().to(device)
+    print(device,model.sources,flush=True)
+    torch.set_num_threads(3)
+    with ExitStack() as stack, torch.inference_mode():
+        mix=stack.enter_context(sf.SoundFile(src))
+        if not len(mix) or mix.channels>2: raise ValueError("Use nonempty mono or stereo input")
+        outs=[stack.enter_context(sf.SoundFile(dest/(s+".wav"),"w",SR,2,subtype="PCM_16" if six else "FLOAT")) for s in model.sources]
+        # Five seconds of output, one second of context on both sides.
+        prev=None
+        rate=mix.samplerate
+        for begin in range(0,len(mix),5*rate):
+            left=max(0,begin-rate)
+            mix.seek(left)
+            x=mix.read(begin+6*rate-left,dtype="float32",always_2d=True)
+            x=resample_poly(x,SR,rate,axis=0)
+            if x.shape[1]==1: x=np.repeat(x,2,axis=1)
+            start=round(begin*SR/rate)
+            length=min(5*SR,round(len(mix)*SR/rate)-start)
+            if length<=0: break
+            off=SR if begin else 0
+            audio=torch.as_tensor(x.T.copy(),device=device)
+            scale=audio.std(unbiased=False).clamp_min(1e-5)
+            padded=torch.nn.functional.pad(audio/scale,(0,(7 if six else 8)*SR-audio.shape[1]))
+            stems=(model(padded[None])[0]*scale).cpu().numpy()
+            # Crossfade two estimates of the same samples without shifting the timeline.
+            if prev is not None:
+                count=min(length,prev.shape[-1])
+                ramp=np.linspace(0,1,count,dtype=np.float32)
+                stems[:,:,off:off+count]=prev[:,:,:count]*(1-ramp)+stems[:,:,off:off+count]*ramp
+            prev=stems[:,:,off+length:off+length+SR//4].copy()
+            for out,stem in zip(outs,stems): out.write(stem[:,off:off+length].T)
+            print(start+length, "/", round(len(mix)*SR/rate),flush=True)
+    return list(model.sources)
+
+def transcribe(src,kind,minimum=None):
+    # Single strongest pitched line only. Leave weak or ambiguous frames blank.
+    low,high={"bass":(28,67),"guitar":(40,88),"piano":(36,92),"vocals":(38,86),"other":(48,92)}[kind]
+    if minimum is not None:low=minimum
+    win=1536 if kind=="bass" else 768
+    size=4096
+    bins=440*2**((np.arange(low,high+1)-69)/12)*size/11025
+    harmonics=np.rint(bins[:,None]*np.arange(1,5)).astype(int).clip(0,size//2)
+    taper=np.hanning(win)
+    scores=[]
+    with sf.SoundFile(src) as audio:
+        duration=len(audio)/audio.samplerate
+        for base in range(0,len(audio),30*SR):
+            l=max(0,base-SR)
+            audio.seek(l)
+            y=resample_poly(audio.read(base+31*SR-l,dtype="float32",always_2d=True).mean(1),1,4)
+            first=round(base*50/SR)
+            last=min(first+1500,int(np.ceil(duration*50)))
+            idx=np.rint(np.arange(first,last)*220.5).astype(int)-l//4
+            for frames in np.array_split(idx,max(1,len(idx)//100)):
+                chunk=np.lib.stride_tricks.sliding_window_view(np.pad(y,win//2),win)[frames]
+                spec=np.abs(np.fft.rfft(chunk*taper,n=size))
+                power=spec[:,harmonics]@np.array([1.,.45,.26,.15])
+                choice=power.argmax(1)
+                strength=power.max(1)
+                share=strength/np.maximum(1e-8,np.linalg.norm(spec,axis=1))
+                scores.extend(zip(choice+low,strength,share))
+    pitch,strength,share=np.array(scores).T
+    pitch[(strength<max(.02,np.percentile(strength,95)*.09))|(share<.18)]=0
+    pitch=median_filter(pitch,5,mode="nearest").astype(int)
+    edges=np.r_[0,np.where(np.diff(pitch))[0]+1,len(pitch)]
+    return [[round(a/50,3),round(min(b/50,duration)-a/50,3),int(pitch[a])] for a,b in zip(edges,edges[1:]) if pitch[a] and b-a>=5]
+
+def midi(notes,path,drums=False):
+    # 500 ticks per quarter at 120 BPM is a millisecond clock, no tempo inference.
+    def delta(v):
+        buf=[v&127]
+        while v>127:
+            v>>=7
+            buf.insert(0,128|(v&127))
+        return bytes(buf)
+    buf=bytearray.fromhex('00 ff 51 03 07 a1 20')
+    events=[]
+    for t,d,n in notes:
+        events.extend([(round(t*1000),144,n,80),(round((t+d)*1000),128,n,0)])
+    cursor=0
+    for tick,op,n,vel in sorted(events):
+        buf+=delta(tick-cursor)+bytes([op+(9 if drums else 0),n,vel])
+        cursor=tick
+    buf+=bytes.fromhex('00 ff 2f 00')
+    path.write_bytes(struct.pack('>4sIHHH4sI',b'MThd',6,0,1,500,b'MTrk',len(buf))+buf)
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument('--roles',action='store_true')
+    p.add_argument("--six",action="store_true")
+    p.add_argument('--pass-name',choices=['all','separate','score'],default='all')
+    p.add_argument('input',type=Path)
+    p.add_argument('output',type=Path)
+    args=p.parse_args()
+    if not args.input.is_file(): p.error("Select a local audio file")
+    levels={};bp={};bass_tune=None
+    if args.pass_name=='score':
+        stems=['drums','bass','other','vocals','guitar','piano']
+        levels=json.loads((args.output/'stage.json').read_text())
+    else:
+        args.output.mkdir(parents=True,exist_ok=False)
+        stems=split(args.input,args.output,args.six)
+    if args.six:
+        import sys
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        import poly
+        if args.pass_name!='score':levels['stereo']=poly.stereo(args.output,levels.setdefault('guitars',{}) if args.roles else None)
+        if args.pass_name=='separate':
+            (args.output/'stage.json').write_text(json.dumps(levels))
+            return
+        import fusion
+        bp=fusion.load(args.output)
+        levels['dual']=bool(bp)
+        levels['fusion']={}
+        levels['tuning']={k:fusion.pitch_evidence(args.output,k,bp.get(k,[])) for k in ['guitar','bass']}
+        bass_tune=levels['tuning']['bass']['strings']
+        stems+=['left','right']
+    for stem in stems:
+        with sf.SoundFile(args.output/(stem+".wav")) as audio:
+            energy=sum(float(np.sum(block**2)) for block in audio.blocks(blocksize=65536))
+            levels[stem]=round(float(10*np.log10(max(1e-12,energy/(len(audio)*audio.channels)))),2)
+        if stem in ('guitar','left','right'):
+            report=levels['fusion'][stem]={}
+            rows=poly.poly(args.output,stem,levels.setdefault('gestures',{}),bp.get(stem),report,levels['tuning']['guitar']['strings']) if levels[stem]>=-60 else []
+            poly.output(args.output,stem,rows,levels['tuning']['guitar']['strings'][-1])
+            continue
+        if args.six and stem in ('piano','drums'):
+            if stem=='drums':
+                notes,beat=poly.rhythm(args.output)
+                levels.update(beat)
+                levels['chords']=poly.harmony(args.output,beat)
+            else:notes=poly.poly(args.output,stem)
+            if levels[stem]<-60:notes=[]
+            (args.output/(stem+'.tab.json')).write_text(json.dumps(notes))
+            (args.output/(stem+'.json')).write_text(json.dumps(notes))
+            if notes:midi(notes,args.output/(stem+'.mid'),stem=='drums')
+            continue
+        if stem not in ("vocals","bass","other","guitar","piano"): continue
+        notes=[] if levels[stem]<-60 else transcribe(args.output/(stem+".wav"),stem,bass_tune[-1] if stem=="bass" and bass_tune else None)
+        (args.output/(stem+".json")).write_text(json.dumps(notes))
+        with (args.output/(stem+".csv")).open("w",newline="") as f:
+            writer=csv.writer(f)
+            writer.writerow(["start_s","duration_s","midi_note"])
+            writer.writerows(notes)
+        if stem=='vocals':(args.output/'vocals.tab.json').write_text(json.dumps(notes))
+        if stem in ("guitar","bass"):
+            import sys;sys.path.insert(0,str(Path(__file__).resolve().parent));from frets import tablature
+            tablature(notes,stem,args.output,bass_tune if stem=="bass" else None)
+        if notes: midi(notes,args.output/(stem+".mid"))
+        print(stem,len(notes))
+    (args.output/'levels.json').write_text(json.dumps(levels))
+if __name__=="__main__":main()

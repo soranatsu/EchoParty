@@ -418,6 +418,19 @@ class PartyWindow:Form {
     if(await core.ExecuteScriptAsync("document.documentElement.scrollWidth<=innerWidth+1 && document.querySelector('#controls').getBoundingClientRect().bottom<=innerHeight")!="true")throw new Exception("最大化布局异常");
     await CheckFullScreen(core,"stage");
     line+=" KTV fullscreen normal/maximized OK";
+    if(Environment.GetEnvironmentVariable("ECHO_CHECK_BAND")=="1"){
+     await core.ExecuteScriptAsync("$('bandRoom').click()");
+     await Task.Delay(800);
+     if(await core.ExecuteScriptAsync("Boolean($('bandFile')&&!$('bandChoose').disabled)")!="true")throw new Exception("练习室未就绪");
+     await core.ExecuteScriptAsync("fetch('/neon.wav').then(r=>r.blob()).then(b=>{let dt=new DataTransfer();dt.items.add(new File([b],'demo.wav'));$('bandFile').files=dt.files;$('bandFile').dispatchEvent(new Event('change'))})");
+     for(int step=0;step<260;step++){
+      await Task.Delay(500);
+      if(await core.ExecuteScriptAsync("Boolean(!$('bandMix').hidden||$('bandError').textContent)")=="true")break;
+     }
+     if(await core.ExecuteScriptAsync("Boolean(!$('bandMix').hidden&&document.querySelectorAll('.bandRow:not([hidden])').length===6&&$('bandAnalysis').textContent.includes('双模型'))")!="true")throw new Exception("六轨验证失败");
+     await core.ExecuteScriptAsync("$('bandExit').click()");
+     line+=" Band six stems + dual OK";
+    }
     if(await core.ExecuteScriptAsync("Boolean($('stage').classList.contains('albumMode') && parseFloat(getComputedStyle($('line')).fontSize)>parseFloat(getComputedStyle($('next')).fontSize))")!="true")throw new Exception("当前歌词字号异常");
     if(await core.ExecuteScriptAsync("(()=>{$('keyDown').click(); const ok=guideKey()===-1 && appliedKey===0 && requestedKey===0; $('keyReset').click(); return ok && guideKey()===0})()")!="true")throw new Exception("个人演唱标准校验失败");
     line+=" album lyric + personal guide OK";

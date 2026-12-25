@@ -59,6 +59,9 @@ async function init(){
  $('reset').title=L('重唱','再唱','やり直す','Restart');$('skip').title=L('结束并切歌','完歌','次へ','Finish');$('record').title=L('录制我的人声','錄低我把聲','自分の声を録音','Record my voice')
  for(let e of ['👏','💖','🔥','🌹','🎉']){let b=document.createElement('button');b.textContent=e;b.onclick=()=>s.emit('chat',e);$('emoji').append(b)}
  let u=hall.shared.welcome||window.welcome||await get('/me');me=u.name;lan=u.lan;hostMode=u.host;externalGuest=u.external
+ if(hostMode&&!hall.child&&!$('bandEntryScript')){
+  const script=document.createElement('script');script.id='bandEntryScript';script.src='/band-room.js';document.head.append(script)
+ }
  if(!u.external){
  $('toWatch').hidden=false;set('toWatch',label('film',L('观影厅','觀影廳','シアター','Cinema')),()=>switchHall('watch.html'))
  }
@@ -222,7 +225,7 @@ function songbook(){document.body.classList.remove('showPanel')
  let results=await get('/find?q='+encodeURIComponent($('q').value)+'&lyric='+Number($('words').checked))
  if(!box.isConnected||!dialog.open||sequence!==request)return
  set('results',results.map((x,i)=>'<div class="row"><div class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(songSource(x))+' · '+esc(x.artist)+' · '+time(x.duration||0)+'</small></div>'+(!x.bv?'<button class="pairMV" id="pair'+i+'">'+(x.mvid?'网易云 MV':L('配 MV','配 MV','MV 選択','Pair MV'))+'</button><button id="edit'+i+'" title="MV / LRC">'+icon('sliders-horizontal')+'</button>':'')+'<button id="choice'+i+'">'+icon('plus')+'</button></div>').join('')||'<p>'+L('试试歌名或完整 BV 号','試吓歌名','曲名か BV を確認','Try a title or BV')+'</p>')
- results.forEach((x,i)=>{if($('pair'+i))$('pair'+i).onclick=()=>chooseNetMV(x);if($('edit'+i))$('edit'+i).onclick=()=>localSong(x);$('choice'+i).onclick=()=>{
+ results.forEach((x,i)=>{window.addPractice?.($('choice'+i).parentElement,x);if($('pair'+i))$('pair'+i).onclick=()=>chooseNetMV(x);if($('edit'+i))$('edit'+i).onclick=()=>localSong(x);$('choice'+i).onclick=()=>{
  if(x.bv)return matchBili(x)
  enqueue(x.title,(fb,signal)=>prepareSong(x,{ai:true,keep:false},fb,signal))
  }});icons()
@@ -713,7 +716,7 @@ async function loadLibrary(box){
  row.className='row'
  row.innerHTML='<div class="grow"><strong>'+esc(title)+'</strong><small>'+esc(origin||(/^BV/.test(String(id))?'Bilibili':L('本地收藏','本機收藏','保存済み','Saved')))+' · '+esc(artist)+' · '+time(duration||0)+' · '+(size?((size+mvSize)/1e6).toFixed(1)+' MB':'BV')+'</small></div><button>'+icon('plus')+'</button><button>'+icon('trash-2')+'</button>'
  box.append(row)
- let [play,remove]=row.querySelectorAll('button')
+ let [play,remove]=row.querySelectorAll('button');window.addPractice?.(row,{title,key})
  play.onclick=()=>enqueue(title,async(status,signal)=>{
  let {song,file,visual}=await library('get',key)
  if(!song.vocalGuide)delete song.notes

@@ -1,0 +1,1 @@
+require('esbuild').buildSync({entryPoints:['desktop/bp-source.cjs'],bundle:true,platform:'node',alias:{'@tensorflow/tfjs':require.resolve('@tensorflow/tfjs')},minify:true,outfile:'desktop/bp/infer.cjs'})
