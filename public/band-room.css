@@ -109,3 +109,21 @@
 #bandLab .bandSources{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin:20px auto 0}
 #bandLab .bandSources #bandChoose{margin:0}
 #bandLab #bandBackground{background:#70efd5;color:#112221;font-weight:700}
+
+#body .bandAction:hover,#queue .practiceHere:hover{color:white;background:#165251}
+#queue .practiceHere{color:#82e4d6}
+dialog[data-practice] #body button[hidden]{display:none!important}
+dialog[data-practice] #body .bandAction{min-height:37px;background:#74efd6;color:#092d2a;font-weight:700}
+dialog[data-practice] #body .bandAction:hover{background:#a2ffeb}
+#bandLab #bandCurrent{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:94%;margin:18px auto 0;color:#8df1d8;background:#193639}
+#bandLab #bandHint{line-height:1.7;max-width:44em;margin-inline:auto}
+#bandLab #bandSelected{font-size:17px;font-weight:600;color:#f4f3ff;overflow-wrap:anywhere}
+#bandLab #bandIntro:has(#bandSelected:not(:empty)) .bandArt{height:48px}
+
+#bandLab .bandProjectBar{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px;margin:2px 0 9px;padding-bottom:9px;border-bottom:1px solid #ffffff17}
+#bandLab .bandProjectBar #bandName{flex:1;min-width:120px;max-width:none;margin:0 4px;font-size:16px}
+#bandLab #bandProjectState:empty{display:none}
+#bandLab .bandProjectBar #bandFocus[aria-pressed=true]{box-shadow:inset 0 0 0 1px #80ebd840}
+#bandLab #bandHint{overflow-wrap:anywhere}
+#bandLab #bandHarmonyLabel{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer}
+#bandLab #bandHarmonyLabel input{margin:0;min-height:0;accent-color:#7debd4}

@@ -9,10 +9,27 @@ export default {
    return env.IDENTITY.fetch(req)
   }
   if(u.pathname==='/bili-return')return new Response('<meta charset="utf-8"><title>EchoParty</title><p>请关闭此页，返回原来的 EchoParty 房间。</p><script>window.close()</script>',{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}})
+  if(/^\/web-bridge\/[1-9]\d{5}$/.test(u.pathname)){
+   if(req.headers.get('origin')!==u.origin||u.searchParams.get('create')!=='1')return new Response(null,{status:403})
+   const url=new URL(req.url);url.pathname=url.pathname.slice(11)
+   const prior=await env.WEB.fetch(new URL(url.pathname,u),{method:'POST',headers:{origin:u.origin}})
+   if(prior.status!==404)return new Response(null,{status:prior.ok?409:prior.status})
+   return env.BRIDGE.fetch(new Request(url,req))
+  }
   if(/^\/web-channel\/[1-9]\d{5}$/.test(u.pathname)){
    if(req.headers.get('origin')!==u.origin)return new Response(null,{status:403})
    const url=new URL(req.url);url.pathname=url.pathname.slice(12)
-   return env.WEB.fetch(new Request(url,req))
+   url.search=''
+   if(req.method==='GET'&&req.headers.get('Upgrade')?.toLowerCase()==='websocket'&&u.searchParams.get('via')==='bridge'){
+    if(u.searchParams.get('resume')==='1')url.search='?resume=1'
+    return env.BRIDGE.fetch(new Request(url,req))
+   }
+   const live=await env.BRIDGE.fetch(url,{method:'POST',headers:{origin:u.origin}}).catch(()=>null)
+   if(live?.status===409)return req.method==='POST'?live:env.BRIDGE.fetch(new Request(url,req))
+   if(live?.ok)return req.method==='POST'?new Response('online',{headers:{'X-Echo-Route':'bridge','Cache-Control':'no-store'}}):env.BRIDGE.fetch(new Request(url,req))
+   const legacy=await env.WEB.fetch(new Request(url,req)).catch(()=>new Response(null,{status:503}))
+   if(legacy.status===404&&(!live||live.status!==404))return new Response(null,{status:live?.status===429?429:503})
+   return legacy
   }
   if(['/','/web-hall-watch','/web-hall-ktv'].includes(u.pathname)){
    const asset=await env.ASSETS.fetch(new URL(u.pathname.endsWith('watch')?'/theatre':'/stage',u))
@@ -83,7 +100,7 @@ async function webApi(u,env,req){
  }
  const codes=[]
  const get=async url=>{
-  const res=await fetch(url,{headers:{'User-Agent':'EchoParty/1.0 (+https://echoparty.pages.dev/)',accept:'application/json',referer:url.startsWith(bili)?'https://www.bilibili.com/':'https://music.163.com/'},signal:AbortSignal.timeout(4000)})
+  const res=await fetch(url,{headers:{'User-Agent':'EchoParty/1.0 (+https://echoparty.pages.dev/)',accept:'application/json',referer:url.startsWith('https://api.bilibili.com/')?'https://www.bilibili.com/':'https://music.163.com/'},signal:AbortSignal.timeout(4000)})
   codes.push(res.status)
   const data=await res.json()
   if(Number.isInteger(data.code))codes.push(data.code)
@@ -97,6 +114,12 @@ async function webApi(u,env,req){
   return json({url:'https://www.bilibili.com/video/'+m[1]+'?p='+(Number(new URL(url).searchParams.get('p'))||1)})
  }
  try{
+  if(path==='net-mv'&&/^\d{1,14}$/.test(id))return json(await netVideo(id,get),{headers:{'Cache-Control':'no-store'}})
+  if(path==='watch-captions'&&validBv(id)){
+   const p=Number(u.searchParams.get('p')||1),lang=u.searchParams.get('lang')
+   if(!Number.isInteger(p)||p<1||p>9999)return json({},{status:400})
+   return json(await captions(id,p,get,['fr','ru'].includes(lang)?lang:'').catch(()=>({})))
+  }
   if(path==='history')return json([])
   if(path==='watch-search'||path==='videos'){
    const page=Math.max(1,Math.min(50,+u.searchParams.get('page')||1))
@@ -161,10 +184,17 @@ async function webApi(u,env,req){
       const details=normalized([x.name,x.al?.name,x.album?.name,...(x.ar||x.artists||[]).map(a=>a.name),x.lyrics?.txt||'',x.alias,x.alia].join(' '))
       return words.some(w=>details.includes(w))
      })
-     if(songs.length)break
+     if(songs.length){
+      if(endpoint==='cloudsearch/pc'&&type===1){
+       const more=(await get(net+'search/get?'+query).catch(()=>null))?.result?.songs||[]
+       const ids=new Set(songs.map(x=>x.id))
+       songs=[...songs,...more.filter(x=>x.mvid&&!ids.has(x.id)&&words.some(w=>normalized(x.name).includes(w)))]
+      }
+      break
+     }
     }
    }
-   return json((songs||[]).filter(x=>x.name&&x.id).map(x=>({id:x.id,title:x.name,artist:(x.artists||x.ar||[]).map(y=>y.name).join(' / '),duration:(x.duration||x.dt||0)/1000})),{headers:{'X-Catalog-Status':codes.join(',')}})
+   return json((songs||[]).filter(x=>x.name&&x.id).map(x=>({id:x.id,title:x.name,artist:(x.artists||x.ar||[]).map(y=>y.name).join(' / '),duration:(x.duration||x.dt||0)/1000,mvid:x.mvid||x.mv||0})),{headers:{'X-Catalog-Status':codes.join(',')}})
   }
   if(/^\d{1,14}$/.test(id)){
    if(path==='lyrics'){
@@ -181,4 +211,60 @@ async function webApi(u,env,req){
   if(path==='watch-search')return json({error:'search-unavailable',codes},{status:503})
   if(path==='find'||path==='videos')return json([])}
  return json({},{status:404})
+}
+// BEGIN PUBLIC CAPTIONS
+function captionURL(track,d,cid){
+ try{
+  const src=String(track.subtitle_url||'').replace(/^\/\//,'https://').replace(/^http:/,'https:')
+  const u=new URL(src)
+  if(u.protocol!=='https:'||u.port||u.username||u.password||!['aisubtitle.hdslb.com','i0.hdslb.com','i1.hdslb.com','i2.hdslb.com','subtitle.bilibili.com'].includes(u.hostname))return
+  if(!/^\/bfs\/(ai_subtitle|subtitle)\/[a-zA-Z0-9_./-]+$/.test(u.pathname))return
+  const tagged=u.pathname.match(/\/prod\/(\d+)[a-f0-9]{32}(?:\.json)?$/i)
+  if(tagged&&tagged[1]!==String(d.aid)+cid)return
+  return u
+ }catch{}
+}
+function captionCode(track){
+ const code=String(track.lan||'').toLowerCase().replace(/^ai[-_]/,'').split(/[-_]/)[0]
+ if(['fr','fra','fre'].includes(code)||/法语|法語|français|french/i.test(track.lan_doc))return 'fr'
+ if(['ru','rus'].includes(code)||/俄语|俄語|русск|russian/i.test(track.lan_doc))return 'ru'
+ return code
+}
+async function captions(bv,part,get,preferred=''){
+ const api='https://api.bilibili.com/x/'
+ const d=(await get(api+'web-interface/view?bvid='+bv)).data
+ const page=d?.pages?.[part-1],cid=page?.cid
+ if(!cid||d.bvid!==bv||d.rights?.pay||d.is_upower_exclusive||d.rights?.is_stein_gate||d.rights?.ugc_pay)return {}
+ const view=await get(api+'v2/dm/view?aid='+d.aid+'&oid='+cid+'&type=1')
+ if(view.code!==0||view.data?.subtitle?.need_login_subtitle)return {}
+ const tracks=view.data?.subtitle?.subtitles||[]
+ const rank=x=>x.lan==='ai-zh'?0:x.type===1&&x.ai_type===0?1:x.lan?.startsWith('zh')?2:3
+ const available=[...new Set(tracks.map(captionCode).filter(v=>v==='fr'||v==='ru'))]
+ const candidates=preferred?tracks.filter(v=>captionCode(v)===preferred):tracks
+ for(const item of candidates.sort((a,b)=>rank(a)-rank(b)).slice(0,3)){
+  const url=captionURL(item,d,cid)
+  if(!url)continue
+  const resp=await fetch(url,{signal:AbortSignal.timeout(5500),redirect:'error'}).catch(()=>null)
+  if(!resp?.ok||Number(resp.headers.get('content-length'))>4e6)continue
+  const data=await resp.json().catch(()=>null)
+  if(!Array.isArray(data?.body))continue
+  const cues=[]
+  for(const x of data.body){
+   const s=+x.from,e=+x.to,text=String(x.content||'').replace(/[\r\n]+/g,' ').trim().slice(0,320)
+   if(text&&s>=0&&e>s&&e<=(page.duration||d.duration||86400)+3)cues.push([s,e,text])
+   if(cues.length>=12000)break
+  }
+  if(cues.length)return {available,code:captionCode(item),ai:item.type===1||/^ai-/.test(item.lan),language:String(item.lan||'').slice(0,20),cues:cues.sort((a,b)=>a[0]-b[0])}
+ }
+ return {available}
+}
+
+async function netVideo(id,get){
+ const root='https://music.163.com/api/'
+ const [meta,media]=await Promise.all([get(root+'mv/detail?id='+id+'&type=mp4'),get(root+'song/enhance/play/mv/url?id='+id+'&r=1080')])
+ if(!media.data?.url||String(meta.data?.id)!==id||String(media.data.id)!==id)return {}
+ const u=new URL(media.data.url)
+ if(!['http:','https:'].includes(u.protocol)||u.port||u.username||u.password||!/\.(?:vod\.126\.net|music\.126\.net)$/.test(u.hostname))return {}
+ u.protocol='https:'
+ return {url:u.href,title:meta.data.name,duration:meta.data.duration/1000,quality:media.data.r,size:media.data.size}
 }

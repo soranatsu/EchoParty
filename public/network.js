@@ -5,7 +5,7 @@ const network=(()=>{
   const timing=a?.mode==='ktv'?audience.observe(name,mix,duration,direct):null
   if(timing?.drop)return null
   let lane=lanes.get(name)
-  if(!lane||now-lane.arrival>.65){
+  if(!lane||now-lane.arrival>.65||lane.direct!==direct){
    lane={arrival:now,duration,jitter:0,next:0}
    lanes.set(name,lane)
   }else{
@@ -13,16 +13,19 @@ const network=(()=>{
    lane.jitter+=(variation-lane.jitter)*.12
   }
   lane.arrival=now;lane.duration=duration;lane.direct=direct;lane.last=performance.now()
-  lane.target=Math.min(.115,.024+lane.jitter*2.3)
+  const goal=Math.min(.115,(direct ? .012 : .020)+lane.jitter*2.3)
+  lane.target=Math.max(goal,(lane.target||0)-duration*.07)
   // Do not queue old speech indefinitely after a stalled WebSocket or suspended audio device.
   if(timing){
    const {wait,rate,profile}=timing,wanted=now+wait
    // Every speaker uses the same musical playhead. Keep adjacent blocks
    // contiguous across callback jitter; release a late packet instead of
    // overlapping a newer one or replaying a pre-switch backlog.
-   if(lane.next>now+1.46||lane.next>wanted+.052&&lane.next>now+.042)return null
+   if(lane.next>now+1.46||lane.next>wanted+Math.max(.022,duration*1.1)&&lane.next>now+Math.max(.018,duration*.95))return null
    if(lane.next<now+.002||wanted>lane.next+.026){
-    lane.next=Math.max(wanted,now+(wait<.003?Math.min(.035,lane.target):.002))
+    // The accompaniment already supplies the jitter buffer. Adding a second
+    // buffer after a late packet creates a persistent offset for this singer.
+    lane.next=Math.max(wanted,now+(wait<.003 ? .006 : .002))
    }
    const residual=(lane.next-wanted)*rate
    profile.error=profile.error==null?residual:profile.error*.86+residual*.14
@@ -33,7 +36,7 @@ const network=(()=>{
   }
   const at=lane.next
   if(stamp&&Number.isFinite(roomTime.rtt())){
-   const latency=roomTime.clock()-stamp+1000*(timing?0:at-now)
+   const latency=roomTime.clock()-stamp
    if(latency>0&&latency<4000){
     lane.transit=lane.transit==null?latency:lane.transit*.87+latency*.13
     lane.updated=performance.now()
@@ -43,7 +46,7 @@ const network=(()=>{
   return at
  }
  function track(src){sources.add(src);src.onended=()=>sources.delete(src)}
- function reset(){lanes.clear();for(const src of sources)try{src.stop()}catch{}sources.clear()}
+ function reset(){lanes.clear();remote.clear();for(const src of sources)try{src.stop()}catch{}sources.clear()}
  function delta(){
   if(!playing)return null
   if(a.mode==='watch'){
@@ -76,30 +79,72 @@ const network=(()=>{
  function measure(){
   const audio=a.mode==='watch'?voiceCtx:ctx
   const active=[...lanes.values()].filter(l=>audio&&audio.currentTime-l.arrival<.7)
-  return {...roomTime.metrics(),mode:a.mode,delta:delta(),buffer:active.length?Math.round(Math.max(...active.map(l=>l.target))*1000):null}
+  const heard=Object.create(null)
+  for(const name of a.people){
+   const v=delay(name)
+   if(v!=null)heard[name]=v
+  }
+  return {...roomTime.metrics(),heard,mode:a.mode,delta:delta(),buffer:active.length?Math.round(Math.max(...active.map(l=>l.target))*1000):null}
  }
  const ms=v=>Number.isFinite(v)?v+' ms':'—'
  const title=()=>L('联机自检','連線自檢','接続チェック','Connection check')
+ function voiceSummary(){
+  const incoming=[],outgoing=[]
+  for(const n of a.people){
+   if(a.reconnecting?.includes(n))continue
+   const sample=delay(n),sent=feedback(n)
+   if(sample!=null)incoming.push(sample)
+   if(sent!=null)outgoing.push(sent)
+  }
+  return {incoming:incoming.length?Math.max(...incoming):null,outgoing:outgoing.length?Math.max(...outgoing):null}
+ }
+ function feedback(n){
+  const info=remote.get(n)
+  if(info?.mode!==a.mode||performance.now()-info.at>3900||!Number.isFinite(info.voice))return null
+  return info.voice
+ }
  function paint(){
   if(!hall.active()||!s)return
-  const status=$('status'),online=s.connected&&!!a
+  const status=$('status')
+  const recovery=hall.shared.relay?.state==='retry'?hall.shared.relay:s.recovery
+  const online=s.connected&&!!a&&(!recovery||recovery.state==='online')
+  const solo=online&&typeof webRoom!=='undefined'&&!webRoom.number
   const m=online?measure():{}
-  status.className=online?'on':''
-  status.textContent=online?L('联机','連線','接続','Online'):L('重连中','重連中','再接続中','Offline')
-  status.dataset.rtt=online?ms(m.rtt):'…'
-  const detail=[title(),L('房间往返','房間往返','往復','Room RTT')+' '+status.dataset.rtt]
-  if(online)for(const [name,lane] of lanes){
-   const value=delay(name)
+  const {incoming,outgoing}=online?voiceSummary():{}
+  const vocal=incoming??outgoing
+  const roomLabel=L('房间','房間','ルーム','Room'),voiceLabel=L('语音','語音','音声','Voice')
+  const link=online?(solo?L('单人','單人','ソロ','Solo'):roomLabel):
+    recovery?.state==='host'?L('等待房主','等候房主','ホスト待ち','Waiting for host'):
+    recovery?.state==='closed'?L('已断开','已斷開','切断','Offline'):L('重连中','重連中','再接続中','Reconnecting')
+  status.className=online?'on':'reconnecting'
+  status.dataset.rtt=solo?'':online?ms(m.rtt):'…'
+  status.dataset.voice=ms(vocal)
+  const label=online?status.dataset.rtt:recovery?.attempt?'×'+recovery.attempt:''
+  const arrow=incoming!=null?'↓':outgoing!=null?'↑':''
+  const html='<b class="roomRtt">'+link+' <em>'+label+'</em></b><b class="voiceLag">'+voiceLabel+arrow+' <em>'+ms(vocal)+'</em></b>'
+  if(status.innerHTML!==html)status.innerHTML=html
+  const detail=[title(),online&&!solo?L('房间往返','房間往返','往復','Room RTT')+' '+status.dataset.rtt:link,
+   voiceLabel+arrow+' '+status.dataset.voice]
+  if(online)for(const name of a.people){
+   const value=delay(name),sent=feedback(name),lane=lanes.get(name)
    if(value!=null)detail.push(name+' · '+(lane.direct?L('人声直连','人聲直連','直接','Direct voice'):L('人声中继','人聲中繼','中継','Relayed voice'))+' ≈ '+ms(value))
+   if(sent!=null)detail.push('↑ '+name+' ≈ '+ms(sent))
   }
   status.title=detail.join(' · ');status.setAttribute('aria-label',status.title)
   status.classList.toggle('slow',m.rtt>160||m.jitter>45||m.timeouts>0)
+  status.classList.toggle('voiceSlow',vocal>200)
   const panel=$('networkReadings')
   if(!panel||!dialog.open||!a)return
-  if(!online){panel.textContent=L('连接中断，正在重新连接','正在重連','再接続中','Reconnecting');return}
+  $('recheck').textContent=online?L('重新校时','重新校時','再計測','Check again'):L('立即重试','立即重試','再試行','Retry now')
+  $('recheck').disabled=!online&&(recovery?.state==='host'||recovery?.state==='closed'||hall.shared.relay?.state==='retry')
+  if(!online){
+   $('realign').disabled=true
+   panel.textContent=link+' '+label+' · '+L('请保留此页面，恢复连接后自动同步','請保留此頁面','この画面のままお待ちください','Keep this page open for automatic sync')
+   return
+  }
   const direct=L('直连','直連','直接','Direct'),relay=L('中继','中繼','中継','Relay')
   const metrics=[
-   ['rtt',L('往返','來回','往復','RTT')],['jitter',L('波动','波動','揺らぎ','Variation')],
+   ['rtt',L('房间往返','房間往返','ルーム往復','Room RTT')],['voice',L('语音接收 ↓','語音接收 ↓','受信 ↓','Voice ↓')],['sent',L('语音发送 ↑','語音發送 ↑','送信 ↑','Voice ↑')],['p90',L('房间 P90','房間 P90','往復 P90','RTT P90')],['jitter',L('波动','波動','揺らぎ','Variation')],
    ['delta',L('播放偏差','播放偏差','再生ずれ','Drift')],['buffer',L('语音缓冲','語音緩衝','バッファ','Buffer')]]
   const render=(name,info,label)=>'<div class="linkUser"><div><strong>'+esc(name)+'</strong><small>'+esc(label)+'</small></div><dl>'+metrics.map(([k,key])=>'<div><dt>'+key+'</dt><dd>'+((k==='delta'&&info?.[k]>0)?'+':'')+ms(info?.[k])+'</dd></div>').join('')+'</dl></div>'
   const pcm=voiceRelay.enabled()?'Opus':'PCM'
@@ -119,30 +164,35 @@ const network=(()=>{
     L('等待人声','等待人聲','歌声待ち','Waiting for vocals')
    summary.textContent=text
   }
-  const cards=[render(me,m,L('我','我','自分','You')+' · '+s.io.engine.transport.name),'<small class="voiceTransit">'+esc(playbackStatus())+'</small>']
+  const cards=[render(me,{...m,voice:incoming,sent:outgoing},L('我','我','自分','You')+' · '+(hall.shared.relay?'Relay / WebSocket':s.io.engine.transport.name)),'<small class="voiceTransit">'+esc(playbackStatus())+'</small>']
   for(const name of a.people)if(name!==me){
    const entry=remote.get(name)
    const fresh=entry?.mode===a.mode&&performance.now()-entry.at<8500
    const latency=delay(name)
    const timing=ktv?audience.info(name):null
    const observed=performance.now()-(lanes.get(name)?.last??-Infinity)<1500
-   const path=observed?route(name):directPath(name)?L('直连已就绪','直連就緒','直接接続準備完了','Direct path ready'):L('等待人声采样','等候人聲採樣','音声の計測待ち','Awaiting voice sample')
-   const row=render(name,fresh?entry:null,path+(fresh?'':' · '+L('房间数据待测','房間數據待測','ルームデータの計測待ち','Room data pending')))
+   const path=a.reconnecting?.includes(name)?L('重连中','重連中','再接続中','Reconnecting'):observed?route(name):directPath(name)?L('直连已就绪','直連就緒','直接接続準備完了','Direct path ready'):L('等待人声采样','等候人聲採樣','音声の計測待ち','Awaiting voice sample')
+   const row=render(name,{...(fresh?entry:{}),voice:latency,sent:feedback(name)},path+(fresh?'':' · '+L('房间数据待测','房間數據待測','ルームデータの計測待ち','Room data pending')))
    const extra=[]
-   if(latency!=null)extra.push(L('人声延迟','人聲延遲','音声遅延','Voice')+' ≈ '+ms(latency))
+   const ch=peers.get(name)?.control
+   if(ch?.readyState==='open'&&(name===a.owner||me===a.owner)&&!a.reconnecting?.includes(name)){
+    const path=hall.shared.playbackPath
+    const fast=name===a.owner&&Date.now()-path?.at<30000
+    extra.push(fast?L('播放指令已直达','播放指令已直達','直接制御を受信','Control received directly'):L('播放控制直连就绪','播放控制直連就緒','直接制御の準備完了','Direct controls ready'))
+   }
    if(Number.isFinite(timing?.held))extra.push(L('等拍','等拍','待機','Hold')+' '+ms(Math.round(1000*timing.held)))
    if(Number.isFinite(timing?.error))extra.push(L('对齐偏差','對齊偏差','同期誤差','Mix drift')+' '+ms(Math.round(1000*timing.error)))
    cards.push(row+(extra.length?'<small class="voiceTransit">'+extra.join('　')+'</small>':''))
   }
   const message=m.timeouts?L('最近校时超时','最近校時逾時','タイムアウト','Sync timeouts')+' × '+m.timeouts:
    Math.abs(m.delta)>120?L('本机播放偏差较大，可重新对齐','可以重新同步','再同期をお試しください','Try resyncing this device'):
-   m.jitter>45||m.rtt>160?L('网络波动或延迟偏高，建议使用有线网络或靠近路由器','建議使用有線網絡','有線接続を推奨します','High latency or jitter. Try Ethernet'):
+   m.jitter>45||m.rtt>160?L('房间往返延迟较高，可查看下方语音路线和实际接收估计','建議使用有線網絡','有線接続を推奨します','High latency or jitter. Try Ethernet'):
    m.rtt==null?L('正在采样','採樣中','測定中','Measuring'):L('房间连接正常','連線正常','接続中','Connected to room')
-  panel.innerHTML='<div class="linkNote">'+message+'</div>'+cards.join('')
+  panel.innerHTML='<div class="linkNote">'+(solo?L('单人练习 · 邀请朋友后开始测量','單人練習','ソロ','Solo'):message)+'</div>'+cards.join('')
   $('realign').disabled=a.mode==='watch'?!a.film||!a.available:!t
  }
  function open(){
-  modal(title(),'<section id="networkReadings"></section><p class="linkHelp">'+L('播放偏差为播放器进度减去房间时钟。缓冲是接收目标。人声延迟按采集帧到本机排期估算，不含耳机硬件延迟。未测得时显示 —。','偏差係播放進度減房間時間。人聲延遲為估算，唔包括耳機硬件延遲。無數據顯示 —。','再生ずれはルーム時刻との差です。音声遅延は機器遅延を除く推定値です。未測定は —。','Drift is playback minus room time. Voice delay estimates capture to scheduled playback, excluding device latency. A dash means no measurement.')+'</p><div class="row"><button id="recheck">'+L('重新校时','重新校時','再計測','Check again')+'</button><button id="realign" class="primary">'+L('仅本机对齐','本機對齊','この端末を同期','Resync device')+'</button></div>')
+  modal(title(),'<section id="networkReadings"></section><p class="linkHelp"></p><div class="row"><button id="recheck">'+L('重新校时','重新校時','再計測','Check again')+'</button><button id="realign" class="primary">'+L('仅本机对齐','本機對齊','この端末を同期','Resync device')+'</button></div>')
   if(a?.mode==='ktv'){
    const label=document.createElement('label')
    label.className='audienceMode'
@@ -150,9 +200,11 @@ const network=(()=>{
    $('networkReadings').before(label)
    $('audienceSync').checked=audience.enabled()
    $('audienceSync').onchange=e=>{audience.set(e.target.checked);paint()}
-   body.querySelector('.linkHelp').textContent=L('只在听歌时预留伴奏时间。人声延迟按采集到接收估算，等拍为本机等待时间。对齐偏差为人声相对伴奏的排期误差，正数表示晚。','聽歌時先等齊人聲。正數表示人聲較遲。','聴取時のみ伴奏を遅らせます。同期誤差の正値は歌声の遅れです。','Only listeners buffer music. Voice estimates capture to arrival. Hold is local wait. Positive mix drift means the vocal is scheduled late.')
   }
-  $('recheck').onclick=()=>{roomTime.start();paint()}
+  const help=body.querySelector('.linkHelp')
+  help.textContent=L('房间显示最近 5 次有效往返的中位数，P90 反映近期较慢的往返。语音从采集到接收估算，不含耳机延迟。↓ 为本机收到，↑ 为对方反馈。顶部优先显示接收，多人取较慢的一路，暂无样本显示 —。','房間顯示往返中位數。↓ 收到人聲，↑ 對方回報，唔包括耳機延遲。','ルームは往復の中央値。音声は収録から受信までの推定値です。↓ 受信、↑ 送信。','Room is the median of five RTTs. Voice is estimated capture to arrival, excluding device latency. ↓ incoming, ↑ remote feedback. The header shows the slowest inbound voice, or outbound when alone speaking. No sample is —.')
+  if(a?.mode==='ktv')help.textContent+=L(' 等拍为本机等待时间，正偏差表示人声排期晚于伴奏。',' 正偏差表示人聲較遲。',' 正は歌声が遅いことを示します。',' Positive mix drift means the vocal is scheduled late.')
+  $('recheck').onclick=()=>{if(!s.connected||s.recovery?.state==='retry')s.retryLink?.();else roomTime.start();paint()}
   $('realign').onclick=()=>{
    if(a.mode==='watch')align()
    else{
@@ -169,14 +221,16 @@ const network=(()=>{
  }
  function init(){
   $('status').onclick=open
+  s.on('linkStatus',()=>{if(hall.active()){if(s.recovery?.state!=='online')reset();paint()}})
+  s.on('disconnect',()=>{reset();paint()})
   s.on('linkStats',(n,x)=>{if(hall.active()&&a?.people.includes(n))remote.set(n,{...x,at:performance.now()})})
   setInterval(()=>{
    if(!hall.active()||!a||!s.connected)return
    for(const map of [remote,lanes])for(const n of map.keys())if(!a.people.includes(n))map.delete(n)
-   if(a.people.length>1)s.volatile.emit('linkStats',measure())
+   if(a.people.length>1&&(a.start||a.mics?.length||a.choir?.length||$('networkReadings')||typeof webRoom==='undefined'))s.volatile.emit('linkStats',measure())
   },2000)
   document.addEventListener('visibilitychange',()=>{if(hall.active()&&!document.hidden)roomTime.ping()})
   setInterval(paint,850);paint()
  }
- return {init,reset,track,schedule,measure,delay,rtt:name=>remote.get(name)?.rtt}
+ return {init,reset,track,schedule,measure,delay,feedback,rtt:name=>performance.now()-(remote.get(name)?.at??-Infinity)<8500?remote.get(name)?.rtt:undefined}
 })()

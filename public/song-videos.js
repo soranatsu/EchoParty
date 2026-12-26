@@ -53,7 +53,7 @@ function songVideoSearch(box,query,{select,artist='',duration=0}={}){
    details.append(title,up,published,plays)
    if(!select){
     const hint=document.createElement('small')
-    hint.textContent=L('先选歌词，再加入队列','先揀歌詞，再加入隊列','歌詞を選んでから予約','Choose lyrics before queuing')
+    hint.textContent=dialog.dataset.practice?'匹配当前缓存和已连接的个人曲库':L('先选歌词，再加入队列','先揀歌詞，再加入隊列','歌詞を選んでから予約','Choose lyrics before queuing')
     hint.style.color='#83e7d1';details.append(hint)
    }
    const actions=document.createElement('div');actions.className='songVideoOps'

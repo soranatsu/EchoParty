@@ -68,7 +68,15 @@ def refinger(rows,strings):
                 l,h=(min(lo,f),max(hi,f)) if f else (lo,hi)
                 if h-l<=5:place(k+1,used|(1<<i),positions+[(i,f)],l,h)
         place(0,0,[],25,0)
-        if not choices:return rows
+        if not choices:
+            # A single over-stretched detection must not disable the whole phrase.
+            # Retain its existing valid assignments. The editor flags large jumps.
+            incoming=[(r[3],r[4]) for r in notes]
+            if len({i for i,_ in incoming})!=len(incoming) or any(
+                    not 0<=i<len(strings) or not 0<=f<=24 or strings[i]+f!=r[2]
+                    for r,(i,f) in zip(notes,incoming)):
+                raise ValueError('Invalid incoming string assignment')
+            choices=[(0.,0.,incoming)]
         pool={}
         for cost,anchor,last,held,link in paths:
             ringing={i:v for i,v in held.items() if v[0]>t+.001}
@@ -84,7 +92,9 @@ def refinger(rows,strings):
                 frets=[f for end,f in active.values() if f]
                 if frets:charge+=1.9*max(0,max(frets)-min(frets)-4)
                 new=cost+charge
-                identity=(tuple(pos),center or anchor)
+                # Two identical shapes may leave different notes ringing; keep both
+                # histories until the next attack proves which one can sustain.
+                identity=(tuple(pos),center or anchor,tuple(sorted(ringing.items())))
                 if identity not in pool or new<pool[identity][0]:
                     pool[identity]=(new,center or anchor,t if center else last,active,(link,pos))
         paths=nsmallest(48,pool.values(),key=lambda x:x[0])

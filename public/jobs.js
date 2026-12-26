@@ -1,4 +1,9 @@
-async function prepareSong(x,opts,fb,signal){
+function prepareSong(x,opts,fb,signal){
+ const task=prepareKtvSong(x,opts,fb,signal)
+ window.trackPracticeSource?.(x,task)
+ return task
+}
+async function prepareKtvSong(x,opts,fb,signal){
  let {file,stem,visual,lrc,ai,keep,matched,bvSelect}=opts
  const song={...x}
  if(x.id&&x.mvid&&!file&&!visual&&!bvSelect&&!matched){
@@ -29,6 +34,7 @@ async function prepareSong(x,opts,fb,signal){
  let download
  if(file?.type.startsWith('video/')){
  song.duration=await durationOf(file)
+ if(!visual)window.rememberPracticeSource?.(x,file)
  if(visual)throw Error('Select one MV')
  
  }else if(file||x.id){
@@ -43,6 +49,7 @@ async function prepareSong(x,opts,fb,signal){
  const duration=await durationOf(download)
  if(!file&&x.duration>60&&duration<x.duration*.7)throw Error(noAudio)
  song.duration=duration
+ if(duration<=600)window.rememberPracticeSource?.(x,download)
  }catch(error){
  signal.throwIfAborted()
  if(file||!meta)throw error
@@ -94,6 +101,7 @@ async function prepareSong(x,opts,fb,signal){
  if(file){song.file=await uploadMedia(file,fb,signal);delete song.id;delete song.bv}
  if(visual)song.mv=await uploadMedia(visual,fb,signal)
  if(download&&song.id)onlineMedia.set(String(song.id),download)
+ if(file||download)window.rememberPracticeSource?.(song.biliAudio||song.bv?song:x,file||download)
  return song
 }
 const onlineMedia=new Map()

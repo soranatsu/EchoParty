@@ -46,7 +46,7 @@ def pitch_evidence(folder,k,events,extended=False):
     return dict(strings=strings,lowered=strings[-1]!=low,lowEvidence=sum(map(len,below.values())),
                 cents=round(float(np.median(dev)),1) if len(dev)>=10 else None,observations=len(dev))
 
-def merge(runs,events,grid,low,report):
+def merge(runs,events,grid,low,report,envelopes=None):
     # Frame indices use 25 ms. Both sustained and onset evidence count, independently.
     bp=defaultdict(list);by_pitch=defaultdict(list)
     for t,d,n,v in events:
@@ -96,7 +96,28 @@ def merge(runs,events,grid,low,report):
             if lower(a,b,n):continue
             keep.append((a,b,n));insort(by_pitch[n],(a,b));added+=1
             run_len[n]=max(run_len.get(n,0),b-a)
-    report.update(candidates=len(runs),confirmed=matched,partials=partials,outliers=outliers,recovered=added)
+    # Split a sustained spectral run only when a second strong onset has
+    # independent acoustic support. An amplitude ripple, or two overlapping
+    # model windows on a held note, is insufficient by itself.
+    restrikes=0
+    if envelopes is not None and len(envelopes):
+        adjusted=[]
+        for a,b,n in keep:
+            start=a
+            curve=envelopes[:,n-low]
+            for s,e,v in near(bp,bp_len,a,b,n):
+                if s-start<4 or min(b,e)-s<4 or v<.48:continue
+                if not any(left<s-2 and s-5<=right<=s+1 and conf>=.34
+                           for left,right,conf in near(bp,bp_len,max(start,s-5),s+1,n)):continue
+                before=max(curve[max(start,s-6):s-2],default=0.)
+                after=max(curve[s+1:min(s+5,b)],default=0.)
+                dip=min(curve[s-2:s+1],default=before)
+                if min(before,after)<.12 or dip>.73*min(before,after):continue
+                adjusted.append((start,s,n));start=s;restrikes+=1
+            adjusted.append((start,b,n))
+        keep=adjusted
+    report.update(candidates=len(runs),confirmed=matched,partials=partials,outliers=outliers,
+                  recovered=added,restrikes=restrikes)
     return keep or runs
 
 def pulse(ac,bpm):

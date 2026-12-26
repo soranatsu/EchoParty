@@ -61,6 +61,13 @@ export class Stage extends DurableObject{
   const a=this.a,people=[...this.clients.keys()]
   this.all('state',{...a,people,remote:people,now:Date.now(),queue:a.mode==='ktv'?a.queue:[]})
  }
+ transport(){
+  const a=this.a,t=a.queue[0]
+  if(!this.compact?.()||a.mode!=='ktv'||!t||t.loading)return this.sync()
+  // The same transport patch as the desktop server; omit lyrics and the queue.
+  this.all('transport',{uid:t.uid,revision:t.revision||0,start:a.start,offset:a.offset,
+    now:Date.now(),autoStart:!!a.autoStart,choir:a.choir,mics:a.mics,mixEpoch:a.mixEpoch,cue:a.cue||0})
+ }
  event(n,op,args,ack){
   const [x,y,z,p,q,stamp,mix]=args,a=this.a,host=a.owner===n,t=a.queue[0],watch=a.mode==='watch'
   const pos=()=>a.offset+(a.start?(Date.now()-a.start)/1000:0)
@@ -76,8 +83,12 @@ export class Stage extends DurableObject{
   if(op==='signal')return this.clients.get(x)?.send('signal',n,y)
   if(op==='linkStats'){
    const safe={mode:a.mode}
-   for(const key of ['rtt','jitter','delta','buffer','timeouts'])safe[key]=Number.isFinite(x?.[key])?Math.round(x[key]):null
-   for(const [who,c] of this.clients)if(who!==n)c.send(op,n,safe);return}
+   for(const key of ['rtt','p90','jitter','delta','buffer','timeouts'])safe[key]=Number.isFinite(x?.[key])?Math.round(x[key]):null
+   for(const [who,c] of this.clients)if(who!==n){
+    const ms=x?.heard?.[who]
+    c.send(op,n,{...safe,voice:Number.isFinite(ms)&&ms>0&&ms<4000?Math.round(ms):null})
+   }
+   return}
   if(op==='voiceCodec')return this.clients.get(n).send('voiceCodec',!!x)
   if(op==='voice'||op==='opus'||op==='screenVoice'){
    const packet=op==='screenVoice'?x:y
@@ -99,7 +110,7 @@ export class Stage extends DurableObject{
    if(!watch&&x!==t?.uid)return
    a.choir=a.choir.filter(m=>m!==n);a.mics=a.mics.filter(m=>m[0]!==n)
    if(watch?x:y){if(watch||n!==t.by)a.choir.push(n);a.mics.push([n,Math.min(600,dur(z))])}
-   return this.sync()
+   return this.transport()
   }
   if(watch){
    if(!host&&a.locked)return ack(false)
@@ -149,7 +160,7 @@ export class Stage extends DurableObject{
   if(op==='add'){
    const index=a.queue.findIndex(v=>v.uid===x.ticket&&v.by===n&&v.loading)
    if(index<0&&(!x.demo||a.queue.length>=30))return ack(false)
-   const row={uid:index<0?id():x.ticket,by:n,title:cut(x.title),artist:cut(x.artist),demo:x.demo===true,bv:bv(x.bv),biliMV:bv(x.biliMV),id:dur(x.id/1e6)*1e6,file:/^[a-f0-9]{32}$/.test(x.file)?x.file:'',video:!!x.video,lrc:cut(x.lrc,30000),reading:cut(x.reading,30000),lyricId:+x.lyricId||0,duration:dur(x.duration)}
+   const row={uid:index<0?id():x.ticket,by:n,title:cut(x.title),artist:cut(x.artist),demo:x.demo===true,bv:bv(x.bv),biliMV:bv(x.biliMV),id:dur(x.id/1e6)*1e6,file:/^[a-f0-9]{32}$/.test(x.file)?x.file:'',video:!!x.video,fromNet:!!x.fromNet,lrc:cut(x.lrc,30000),reading:cut(x.reading,30000),lyricId:+x.lyricId||0,duration:dur(x.duration)}
    if(index<0)a.queue.push(row);else a.queue[index]=row
    return info()
   }
@@ -177,6 +188,7 @@ export class Stage extends DurableObject{
    jump(y==='reset'?0:y==='seek'||y==='pause'?z:pos(),y==='play'||y==='readyNext'||y==='seek'&&!!a.start)
    if(y==='seek'||y==='reset')t.revision=(t.revision||0)+1
    a.autoStart=false
+   return this.transport()
   }else if(y==='words'){t.lrc=cut(z.lrc,30000);t.reading=cut(z.reading,30000)}
   else if(y==='key')t.key=Math.max(-12,Math.min(12,+z||0))
   else if(y==='film')t.biliMV=bv(z)

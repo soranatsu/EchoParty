@@ -17,6 +17,10 @@
     {
       "binding": "CATALOG",
       "service": "echoparty-catalog"
+    },
+    {
+      "binding": "BRIDGE",
+      "service": "echoparty-web-bridge"
     }
   ]
 }

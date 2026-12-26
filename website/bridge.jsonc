@@ -1,0 +1,33 @@
+{
+  "name": "echoparty-web-bridge",
+  "main": "bridge.js",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOM",
+        "class_name": "Bridge"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Bridge"
+      ]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "LIMIT",
+      "namespace_id": "48726",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    }
+  ]
+}

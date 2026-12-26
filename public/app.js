@@ -36,7 +36,6 @@ function startRoom(code){
  autoDemo=!code
  s.emit('join',code,id=>{
  if(id&&!externalGuest)sessionStorage.ktvRoom=id
- if(id&&micSongId&&stream)s.emit('choir',micSongId,true,voiceTiming.mixDelay())
  if(!id){modal(L('暂时无法加入','暫時加入唔到','入室できません','Room unavailable'),'<p>'+L('邀请已失效、房间已满或此账号已在房中。','房間已滿、邀請失效或已登入。','満室、招待期限切れ、または入室済みです。','Expired invite, full room or already connected.')+'</p><button id="newRoom">'+L('新建房间','開房','部屋を作る','New room')+'</button>');$('newRoom').onclick=()=>{dialog.close();startRoom('')};return}
  history.replaceState(null,'','#'+id);if(autoDemo)demo()
  })
@@ -72,7 +71,7 @@ async function init(){
  guide=u.guide||await get('/guide.json')
  hall.shared.welcome={...u,name:me,guide}
  s=hall.socket(externalGuest?{transports:['websocket','polling'],tryAllTransports:true}:{});voiceRelay.init(s);if(!hall.child)s.on('connect',()=>{roomTime.start();startRoom(location.hash.slice(1));$('status').textContent=L('已连接','已連線','接続中','Connected');$('status').className='on'})
- s.on('disconnect',reason=>{if(reason==='io server disconnect'){for(let r of peers.values())r.pc.close();peers.clear()}if(!playing||reason==='io server disconnect'){stopMic();if(externalGuest){playing=false;stopBacking();music.pause();mv.pause();$('video')?.remove()}}$('status').textContent=L('连接中断','斷線','切断','Offline');$('status').className=''})
+ s.on('disconnect',reason=>{if(reason==='io server disconnect'){for(let r of peers.values())r.pc.close();peers.clear()}if(reason==='io server disconnect'){stopMic();if(externalGuest){playing=false;stopBacking();music.pause();mv.pause();$('video')?.remove()}}$('status').textContent=L('连接中断','斷線','切断','Offline');$('status').className=''})
  s.on('clock',(uid,seconds,revision,stamp)=>{if(playing&&t?.uid===uid&&!mine()&&(revision==null||revision===(t.revision||0))){base=seconds+roomTime.age(stamp);when=performance.now()}})
  s.on('withdrawn',uid=>reservations.get(uid)?.cancel(true))
  if(!hall.child)s.on('signal',negotiate)
@@ -208,11 +207,22 @@ function syncMusic(force=false){
  if(force||!playing||Math.abs(music.currentTime-roomClock())>.15)music.currentTime=Math.max(0,roomClock())
  if(playing)music.play().catch(e=>{if(e.name==='NotAllowedError')toast(L('点击页面开启声音','撳一下開聲','タップで再生','Tap for sound'))})
 }
-function songbook(){document.body.classList.remove('showPanel')
+function songbook(mode){document.body.classList.remove('showPanel')
+ const practice=mode==='practice'&&!!window.addPractice
+ if(practice)dialog.dataset.practice='1'
+ else delete dialog.dataset.practice
  modal(add,'<form id="query"><input required id="q" placeholder="'+L('歌名、歌词、网易云链接或 BV 号','歌名、歌詞、網易雲連結或 BV 號','曲名・歌詞・NetEase URL・BV','Title, lyrics, NetEase link or BV')+'"><div class="row"><label><input id="words" type="checkbox"> '+L('按歌词','用歌詞','歌詞','Lyrics')+'</label><button type="submit" hidden></button><button class="primary" id="netSearch" type="button">'+icon('search')+L('网易云音乐','網易雲音樂','NetEase','NetEase')+'</button><button type="button" id="bsearch">'+icon('search')+'Bilibili</button></div></form><div id="results"></div><button id="local">'+icon('upload')+L('导入音频 / MV','匯入音訊 / MV','音楽 / MV','Import audio / MV')+'</button><div class="row"><div class="grow"><strong>'+demoTitle+'</strong><small>'+demoArtist+'</small></div><button id="demo">'+icon('plus')+'</button></div>')
  $('local').onclick=()=>localSong();neteaseButton()
  let saved=document.createElement('div');saved.id='saved';$('local').after(saved);loadLibrary(saved)
  $('demo').onclick=()=>{demo();dialog.close()}
+ if(practice){
+  $('heading').textContent='练习室 · 选曲分析'
+  $('local').textContent='选择音频 / MP4'
+  $('local').onclick=()=>window.openPractice(null,true)
+  $('demo').textContent='分析练习曲'
+  $('demo').onclick=()=>window.openPractice({demo:true,title:demoTitle,duration:40})
+  dialog.addEventListener('close',()=>{if(!dialog.open)delete dialog.dataset.practice},{once:true})
+ }
  const searchVideos=initBiliSearch()
  let request=0
  $('query').onsubmit=async e=>{
@@ -673,12 +683,13 @@ function warm(x){
  try{
  let direct=x.demo&&externalGuest?practiceBlob(guide):x.id&&url.startsWith('/music/')&&onlineMedia.has(String(x.id))?onlineMedia.get(String(x.id)):await directFile(x,url,e.abort.signal)
  if(e.abort.signal.aborted)return
- if(direct){e.urls.push(URL.createObjectURL(direct));continue}
+ if(direct){if(!e.urls.length)e.audioBlob=direct;e.urls.push(URL.createObjectURL(direct));continue}
  let res=await fetch(url,{signal:AbortSignal.any([e.abort.signal,AbortSignal.timeout(120000)]),priority:x.uid===t?.uid?'high':'low'})
  if(!res.ok)throw Error('Media '+res.status)
  let size=Number(res.headers.get('content-length')),blob=await res.blob()
  if(!blob.size||(size&&size!==blob.size))throw Error('Incomplete download')
  if(e.abort.signal.aborted)return
+ if(!e.urls.length)e.audioBlob=blob
  e.urls.push(URL.createObjectURL(blob))
  }catch{
  if(e.abort.signal.aborted)return

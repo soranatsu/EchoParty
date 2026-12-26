@@ -29,13 +29,61 @@
   }
   return list
  }
+ // Standard lead-sheet chord names. A loaded project may contain arbitrary text,
+ // so validate the complete symbol before rendering or serializing to MusicXML.
+ const types={'':'major',m:'minor',5:'power',7:'dominant',m7:'minor-seventh',maj7:'major-seventh',sus4:'suspended-fourth',sus2:'suspended-second',dim:'diminished',aug:'augmented'}
+ function harmonies(changes,bar,shift){
+  const names=['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B']
+  function transpose(ch){
+   if(!ch||!(shift%12))return ch
+   const pc={C:0,D:2,E:4,F:5,G:7,A:9,B:11}[ch[0]]+({b:-1,'#':1}[ch[1]]||0)
+   return names[(pc+shift+12)%12]
+  }
+  const out=new Map()
+  for(const [begin,end,symbol] of changes||[]){
+   if(begin>=bar.stop||end<=bar.start)continue
+   const m=/^([A-G][b#]?)(maj7|m7|sus2|sus4|aug|dim|m|7|5)?(?:\/([A-G][b#]?))?$/.exec(symbol)
+   if(!m)continue
+   const time=Math.max(bar.start,begin),root=transpose(m[1]),suffix=m[2]||'',bass=transpose(m[3])
+   const tick=Math.min(bar.num*16/bar.den-1,Math.max(0,quantize(time,bar)))
+   out.set(tick,{tick,time,root,bass,kind:types[suffix],name:root+suffix+(bass?'/'+bass:'')})
+  }
+  return [...out.values()].sort((a,b)=>a.tick-b.tick)
+ }
+ function chordXml({root,bass,kind,tick}){
+  const degree=(type,note)=>'<'+type+'><'+type+'-step>'+note[0]+'</'+type+'-step>'+
+   (note[1]?'<'+type+'-alter>'+(note[1]==='#'?1:-1)+'</'+type+'-alter>':'')+'</'+type+'>'
+  return '<harmony placement="above">'+degree('root',root)+'<kind>'+kind+'</kind>'+
+   (bass?degree('bass',bass):'')+(tick?'<offset>'+tick+'</offset>':'')+'</harmony>'
+ }
+ function labelChords(host,chords,points,width){
+  const svg=host.querySelector('svg')
+  let edge=0
+  for(const ch of chords){
+   const i=Math.max(0,points.findLastIndex(([time])=>time<=ch.time))
+   const [t,x]=points[i],[u,y]=points[i+1]||[t+1,x]
+   const target=x+Math.max(0,Math.min(1,(ch.time-t)/(u-t)))*(y-x)
+   const label=document.createElementNS(svg.namespaceURI,'text')
+   label.setAttribute('class','chordSymbol')
+   label.setAttribute('style','font:600 16px Arial,sans-serif;fill:#16353d')
+   label.setAttribute('y','19')
+   label.textContent=ch.name
+   svg.append(label)
+   const size=label.getComputedTextLength()
+   const left=Math.max(4,Math.min(target-3,width-8-size))
+   if(left<edge){label.remove();continue}
+   label.setAttribute('x',String(left))
+   edge=left+size+9
+  }
+ }
+ function quantize(time,bar){
+  let i=0
+  while(i+2<bar.points.length&&bar.points[i+1]<=time)i++
+  return Math.round((i+(time-bar.points[i])/(bar.points[i+1]-bar.points[i]))*16/bar.den)
+ }
  function groupNotes(rows,bar,filter,tab){
   const unit=16/bar.den,count=unit*bar.num,slots=new Map()
-  function tick(time){
-   let i=0
-   while(i+2<bar.points.length&&bar.points[i+1]<=time)i++
-   return Math.round((i+(time-bar.points[i])/(bar.points[i+1]-bar.points[i]))*unit)
-  }
+  const tick=time=>quantize(time,bar)
   for(const r of rows){
    if(r[0]>=bar.stop)break
    if(r[0]+r[1]<=bar.start||!filter(r))continue
@@ -59,16 +107,18 @@
   }
   return events
  }
- function render(host,bar,rows,part,key,width,number){
+ function render(host,bar,rows,part,key,width,number,changes){
   const tab=['guitar','left','right','bass'].includes(key),drum=key==='drums'
   const pair=part.clef==='grand'||tab
   const top=part.clef==='grand'?'treble':part.clef
-  const y=30,second=tab?137:151
+  const symbols=harmonies(changes,bar,part.shift)
+  const pad=changes?.length?24:0
+  const y=30+pad,second=(tab?137:151)+pad
   const data=groupNotes(rows,bar,r=>!pair||tab||r[2]>=60,tab)
   const lower=!tab&&pair?groupNotes(rows,bar,r=>r[2]<60,false):[]
   const w=Math.max(width,172+Math.max(data.length,lower.length)*39)
   const renderer=new F.Renderer(host,F.Renderer.Backends.SVG)
-  renderer.resize(w,pair?(part.strings===7?325:302):176)
+  renderer.resize(w,pad+(pair?(part.strings===7?325:302):176))
   const ctx=renderer.getContext()
   const x=28,span=w-48
   const upper=new F.Stave(x,y,span).addClef(top,'default',tab?'8vb':undefined).addTimeSignature(bar.num+'/'+bar.den).setMeasure(number)
@@ -117,10 +167,12 @@
    points.set(bar.points[i]+(pos-i)*(bar.points[i+1]-bar.points[i]),n.getAbsoluteX())
   }
   points.set(bar.points.at(-1),w-20)
-  return [...points.entries()].sort((a,b)=>a[0]-b[0])
+  const timeline=[...points.entries()].sort((a,b)=>a[0]-b[0])
+  if(symbols.length)labelChords(host,symbols,timeline,w)
+  return timeline
  }
 
- function xml(bars,rows,part,key,tune){
+ function xml(bars,rows,part,key,tune,changes){
   const grand=part.clef==='grand',drums=key==='drums'
   const names={36:'Bass Drum',38:'Snare',42:'Closed Hi-Hat'}
   const val=n=>{
@@ -154,6 +206,7 @@
    }
    const speed=60*num*4/den/(bar.points.at(-1)-start)
    out+='</attributes><direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>'+Math.round(speed)+'</per-minute></metronome></direction-type><sound tempo="'+speed.toFixed(2)+'"/></direction>'
+   for(const symbol of harmonies(changes,bar,part.shift))out+=chordXml(symbol)
    for(let staff=1;staff<=(grand||tune?2:1);staff++){
     if(staff===2)out+='<backup><duration>'+num*16/den+'</duration></backup>'
     const events=groupNotes(chunk,bar,r=>!grand||((r[2]>=60)===(staff===1)),!!tune)

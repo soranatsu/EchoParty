@@ -1,11 +1,20 @@
 const fs=require('node:fs')
 process.chdir(__dirname)
 const qr=require('esbuild').buildSync({entryPoints:['../node_modules/qrcode/lib/browser.js'],bundle:true,write:false,globalName:'webQR',minify:true}).outputFiles[0].text
+const netVideo=fs.readFileSync('../server.js','utf8').split('async function netVideo(')[1].split("app.get('/music/:id'")[0]
+const captions=fs.readFileSync('../watch-catalog.js','utf8').split('function captionURL(')[1].split('function installCaptions(')[0]
+const worker=fs.readFileSync('site/_worker.js','utf8').split('// BEGIN PUBLIC CAPTIONS')[0].trimEnd()
+fs.writeFileSync('site/_worker.js',worker+'\n// BEGIN PUBLIC CAPTIONS\nfunction captionURL('+captions+'\nasync function netVideo('+netVideo)
 const read=f=>fs.readFileSync('../public/'+f,'utf8')
+const rules=fs.readFileSync('rooms.js','utf8').split('\n sync(){')[1]
+if(!rules)throw Error('Stage rules missing')
+const personal=fs.readFileSync('personal.js','utf8').replace('/* STAGE_METHODS */',()=> 'sync(){'+rules.trimEnd().slice(0,-1))
 function script(f){
- if(f.includes('socket.io'))return qr+'\nwindow.webGuide='+read('guide.json')+'\n'+fs.readFileSync('client.js','utf8')+'\n'+fs.readFileSync('profile.js','utf8')
- let js=read(f)
+ if(f.includes('socket.io'))return qr+'\nwindow.webGuide='+read('guide.json')+'\n'+fs.readFileSync('client.js','utf8').replace('/* PERSONAL */',()=>personal)+'\n'+fs.readFileSync('profile.js','utf8')
+ let js=read(f).replace(/\r\n/g,'\n')
  if(f==='app.js')js=js.replace('queueMicrotask(init)','webRoom.ready.then(init)').replace('autoDemo=!code','autoDemo=webRoom.created').replace('x.demo&&externalGuest','x.demo').replace('history.replaceState(null,\'\',\'#\'+id);','').replace(/function uploadMedia[^]*?\n}\nfunction paintLyrics/,'function uploadMedia(file){const id=crypto.randomUUID().replaceAll("-","");localFiles.set(id,file);return Promise.resolve(id)}\nfunction paintLyrics')
+ if(f==='app.js'&&!js.includes('function uploadMedia(file){const id='))throw Error('Missing browser-only upload adapter')
+ if(f==='song-videos.js')js=js.replace('song.video&&song.fromNet', "song.video&&(song.fromNet||localFiles.get(song.file)?.name==='NetEase-MV.mp4')")
  if(f==='app.js')js=js.replace('results.forEach((x,i)=>', "if(!results.length)webMusicFallback(box,$('q').value);results.forEach((x,i)=>")
  if(f==='hall.js')js=js.replace("location.pathname==='/hall-'+mode","location.pathname==='/web-hall-'+mode").replace("frame.src='/hall-'","frame.src='/web-hall-'").replace(/history.replaceState[^\n]*/,'')
  if(f==='invite.js')js=js.replace('function updateOnline(){','function updateOnline(){return webButtons();')
@@ -17,8 +26,6 @@ function script(f){
  if(f==='watch.js')js=js.replace("localUid=file?id:''","if(file)localFiles.set(id,file);localUid=file?id:''")
   .replace("const file=$('pick').files[0];if(!file)return","$&;if(file.size>300000000)return toast('Web · 300 MB max')")
   .replace("else movie.src='/screen/'+a.code+'/'+f.uid","else {const uid=f.uid;directFile(f,'/audio/'+uid,new AbortController().signal).then(blob=>{if(a?.film?.uid!==uid||!hall.active())return;if(!blob)return toast('本地影片需要 WebRTC 直连');movie.src=objectUrl=URL.createObjectURL(blob);alignFile(true)});return}")
- if(f==='audience.js')js=js.replace('target-.025*elapsed','target-(target-need>.08 ? .075 : .035)*elapsed').replace('spread*.35','spread*.28').replace('.033+spread','(direct ? .019 : .028)+spread')
- if(f==='network.js')js=js.replace('.024+lane.jitter','(direct ? .012 : .020)+lane.jitter')
  if(f==='watch-library.js')js=js.replace("  }finally{if(live())","   if(live())webSearchFallback(note,term)\n  }finally{if(live())")
  if(f==='song-videos.js')js=js.replace("load.disabled=false;load.hidden=false","webSearchFallback(count,original);load.disabled=false;load.hidden=false")
  return js

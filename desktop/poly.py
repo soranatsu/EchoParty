@@ -35,7 +35,7 @@ def stereo(folder,role_info=None):
                 out.write(y[:,before:before+min(sr*12,len(x)-start)].T)
     return round(panned/max(energy,1e-9),3)
 
-def frames(samples,rate,piano=False,contours=None,low=40):
+def frames(samples,rate,piano=False,contours=None,low=40,envelopes=None):
     # Return note scores on a 25 ms grid. Require a resolved fundamental.
     x=resample_poly(samples,11025,rate)
     win=2048
@@ -66,6 +66,9 @@ def frames(samples,rate,piano=False,contours=None,low=40):
     peak=maximum_filter1d(z,5,axis=1)
     freq=np.rint(bins[:,None]*np.arange(1,5)).astype(int).clip(0,4096)
     p=peak[:,freq]
+    if envelopes is not None:
+        # Attack measurements must precede the median filter and harmonic suppression.
+        envelopes.extend(p[:,:,0])
     strength=p[:,:,0]+.32*p[:,:,1]+.15*p[:,:,2]+.08*p[:,:,3]
     strength*=z[:,freq[:,0]]>=.90*p[:,:,0]
     # Reject weak upper partials of a stronger lower note.
@@ -114,17 +117,17 @@ def poly(folder,stem,hints=None,events=None,report=None,tuning=None):
     with sf.SoundFile(folder/(stem+'.wav')) as f:
         rate=f.samplerate
         duration=len(f)/rate
-        grid=[];contours=[]
+        grid=[];contours=[];envelopes=[]
         # Overlap analysis windows, keeping only the core of each block.
         for start in range(0,len(f),rate*12):
             lead=min(start,rate//2)
             f.seek(start-lead)
             block=f.read(lead+rate*12+rate//2,dtype="float32",always_2d=True)
-            curve=[]
-            part=frames(block.mean(axis=1),rate,stem=="piano",curve if hints is not None else None,low)
+            curve=[];energy=[]
+            part=frames(block.mean(axis=1),rate,stem=="piano",curve if hints is not None else None,low,energy if events else None)
             skip=round(lead*40/rate)
             end=skip+min(480,int(np.ceil((len(f)-start)*40/rate)))
-            grid+=part[skip:end];contours+=curve[skip:end]
+            grid+=part[skip:end];contours+=curve[skip:end];envelopes+=energy[skip:end]
     # Retain runs lasting at least four frames, allowing one missing frame.
     runs=[]
     for n in (range(32,97) if stem=="piano" else range(low,89)):
@@ -135,7 +138,7 @@ def poly(folder,stem,hints=None,events=None,report=None,tuning=None):
             if b-a>=4:runs.append((int(a),int(b),n))
     if events:
         from fusion import merge
-        runs=merge(runs,events,grid,low,report)
+        runs=merge(runs,events,grid,low,report if report is not None else {},np.asarray(envelopes))
     groups=[]
     for a,b,n in sorted(runs):
         if not groups or a>groups[-1][0]+1:groups.append((a,[]))
@@ -160,8 +163,8 @@ def poly(folder,stem,hints=None,events=None,report=None,tuning=None):
             paths=sorted(options,key=lambda x:x[0])[:24]
         chosen=paths[0][2]
         for n,b,i,fret in chosen:
-            if i in held:
-                old=held[i];old[1]=round(min(old[1],a/40-old[0]),3)
+            # Do not shorten a note on a provisional string. refinger() resolves
+            # real string collisions after choosing the final phrase placement.
             row=[a/40,round(min(duration,b/40)-a/40,3),n,i,fret]
             rows.append(row);held[i]=row
         if any(v[3] for v in chosen):anchor=float(np.median([v[3] for v in chosen if v[3]]))
@@ -243,48 +246,70 @@ def rhythm(folder):
     return sorted(hits),dict(rawBpm=raw,aliases=aliases,meters=meter_candidates(flux+delta[0],ticks),tempo=points,beats=ticks,bpm=bpm,phase=round(phase/100,3),periodicity=round(confidence,3))
 
 def harmony(folder,beat):
-    # Chroma from separated instruments, not lyrics or track metadata.
-    import math
+    """Energy-balanced chroma with independent bass evidence, one chord per two beats."""
     sec=120/beat['bpm'] if beat['bpm'] else 1.
-    chromas=None
-    for key in ['guitar','piano','bass','other']:
+    common=None
+    for key in ['guitar','piano','other','bass']:
         with sf.SoundFile(folder/(key+'.wav')) as f:
-            if chromas is None:
+            if common is None:
                 duration=len(f)/f.samplerate
                 anchors=beat.get('beats',[])[::2]
                 edges=np.array([0.]+[x for x in anchors if .12<x<duration-.12]+[duration]) if anchors else np.r_[np.arange(0,duration,sec),duration]
-                chromas=np.zeros((len(edges)-1,12))
+                common=np.zeros((len(edges)-1,12))
+            layer=np.zeros_like(common)
             offset=0
             for data in f.blocks(blocksize=f.samplerate*15,always_2d=True,dtype='float32'):
-                x=resample_poly(data.mean(1),1,4)
+                x=resample_poly(data.mean(1),11025,f.samplerate)
                 hz,t,z=stft(np.pad(x,(0,max(0,4096-len(x)))),11025,nperseg=4096,noverlap=3584,nfft=8192)
-                bins=np.where((hz>39)&(hz<1300))[0]
-                pc=np.rint(69+12*np.log2(hz[bins]/440)).astype(int)%12
-                amps=np.abs(z[bins])
-                amps*=amps==maximum_filter1d(amps,5,axis=0)
-                for i in range(12):
-                    idx=np.searchsorted(edges[1:],t+offset,side="right")
-                    np.add.at(chromas[:,i],np.minimum(idx,len(chromas)-1),(amps[pc==i]**1.3).sum(axis=0))
+                # Low B on a five-string bass is about 31 Hz. Bass partials at
+                # higher frequencies should not be treated as extra chord tones.
+                bins=np.where((hz>(27 if key=='bass' else 48))&(hz<(230 if key=='bass' else 1300)))[0]
+                amps=np.abs(z)
+                peaks=amps[bins]
+                peaks*=peaks==maximum_filter1d(peaks,5,axis=0)
+                j,k=np.nonzero(peaks>=np.maximum(peaks.max(axis=0)*.085,1e-5))
+                if len(j):
+                    m=bins[j]
+                    l,c,r=amps[m-1,k],amps[m,k],amps[m+1,k]
+                    center=m+np.clip(.5*(r-l)/np.maximum(2*c-l-r,1e-12),-.5,.5)
+                    pc=np.rint(69+12*np.log2(center*11025/8192/440)).astype(int)%12
+                    idx=np.searchsorted(edges[1:],t[k]+offset,side="right")
+                    np.add.at(layer,(np.minimum(idx,len(layer)-1),pc),c**1.25)
                 offset+=len(data)/f.samplerate
+            if key=='bass':bass=layer
+            else:common+=layer
     labels='C C# D Eb E F F# G Ab A Bb B'.split()
-    types={'':[0,4,7],'m':[0,3,7],'5':[0,7],'7':[0,4,7,10],'m7':[0,3,7,10],'maj7':[0,4,7,11],'sus4':[0,5,7]}
+    types={'':[0,4,7],'m':[0,3,7],'5':[0,7],'7':[0,4,7,10],'m7':[0,3,7,10],
+           'maj7':[0,4,7,11],'sus4':[0,5,7],'sus2':[0,2,7],'dim':[0,3,6],'aug':[0,4,8]}
+    candidates=[(root,suffix,(root+np.array(ints))%12) for root in range(12) for suffix,ints in types.items()]
     chords=[]
-    for i,c in enumerate(chromas):
-        if c.sum()<.0001:continue
-        c=c/np.linalg.norm(c)
+    for i,raw in enumerate(common):
+        if raw.sum()<.0001:continue
+        # Compression preserves quieter thirds when the root is doubled.
+        # Only give a low-note vote if there is one clearly dominant bass class.
+        strength=raw.max()
+        c=(raw/strength)**.72
+        c[raw<strength*.065]=0.
+        low=int(np.argmax(bass[i]))
+        confident=bass[i,low]>=max(.0001,.035*strength,.62*bass[i].sum())
+        if confident:c[low]=max(c[low],.70)
+        c/=np.linalg.norm(c)
         choices=[]
-        for root in range(12):
-            for suffix,ints in types.items():
-                pitches=c[(root+np.array(ints))%12]
-                if min(pitches)<.105:continue
-                score=pitches.sum()/np.sqrt(len(ints))+.04*c[root]
-                choices.append((float(score),labels[root]+suffix))
+        for root,suffix,idx in candidates:
+            pitches=c[idx]
+            if min(pitches)<.125:continue
+            score=pitches.sum()/np.sqrt(len(idx))+.025*c[root]
+            if confident and root==low:score+=.045
+            label=labels[root]+suffix
+            if confident and low!=root and low in idx:label+='/'+labels[low]
+            choices.append((float(score),label))
         if not choices:continue
         score,label=max(choices)
-        if score<.68:continue
+        if score<.76:continue
         if chords and label==chords[-1][2] and abs(chords[-1][1]-edges[i])<.01:chords[-1][1]=round(edges[i+1],3)
         else:chords.append([round(edges[i],3),round(edges[i+1],3),label])
     return chords
+
 def local_tempo(flux,bpm,phase):
     # Local autocorrelation with continuity penalty, followed by beat alignment
     # to the onset envelope. No inference of bar boundaries or meter.

@@ -2,7 +2,8 @@
 // creates a private room. Only the invitation route attempts to join a room.
 const webRoom=(()=>{
  if(parent!==window)return parent.webRoomBridge
- let ws,seq=0,number,created,connected=false,retries=0,accept
+ let dispatch,promote,ws,seq=0,number,created,connected=false,accept
+ let joinRevision=0
  const events={},acks=new Map(),ready=new Promise(resolve=>accept=resolve)
  const fire=(k,...args)=>{for(const fn of events[k]||[])fn(...args)}
  const codec=(k,v)=>Object.prototype.toString.call(v)==='[object ArrayBuffer]'?{bytes:btoa(String.fromCharCode(...new Uint8Array(v)))}:v
@@ -10,26 +11,189 @@ const webRoom=(()=>{
   const fn=typeof args.at(-1)==='function'?args.pop():null
   const k=fn?++seq:0
   if(fn){
-   const timer=setTimeout(()=>{acks.delete(k);fn(ms?Error('timeout'):false)},ms||9000)
-   acks.set(k,(...v)=>{clearTimeout(timer);if(ms)fn(null,...v);else fn(...v)})
+   const join=op==='join'?++joinRevision:0
+   const stale=()=>join&&(join!==joinRevision||!connected)
+   const timer=setTimeout(()=>{acks.delete(k);if(!stale())fn(ms?Error('timeout'):false)},ms||9000)
+   acks.set(k,(...v)=>{clearTimeout(timer);if(stale())return;if(ms)fn(null,...v);else fn(...v)})
   }
-  if(ws.readyState===1&&(!['voice','opus','screenVoice'].includes(op)||ws.bufferedAmount<12000))ws.send(JSON.stringify([op,k,...args],codec))
+  if(dispatch)return dispatch(op,k,args)
+  if(ws?.readyState===1&&(!['voice','opus','screenVoice'].includes(op)||ws.bufferedAmount<12000))ws.send(JSON.stringify([op,k,...args],codec))
  }
- const api={get connected(){return connected},get volatile(){return this},io:{engine:{transport:{name:'websocket'}}},
- on(k,fn){(events[k]??=[]).push(fn);return this},emit(k,...v){emit(k,v)},connect(){},
+ const api={get recovery(){return recovery},retryLink:()=>resume(),get connected(){return connected},get volatile(){return this},io:{engine:{transport:{name:'websocket'}}},
+ on(k,fn){(events[k]??=[]).push(fn);if(k==='connect'&&connected)queueMicrotask(()=>{if(connected)fn()});return this},emit(k,...v){emit(k,v)},connect(){},
  timeout(ms){return {emit:(k,...v)=>emit(k,v,ms),emitWithAck:(k,...v)=>new Promise((res,rej)=>emit(k,[...v,(e,x)=>e?rej(e):res(x)],ms))}}}
- function open(code){
-  const n=code||String(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000)
-  ws=new WebSocket('wss://'+location.host+'/web-channel/'+n)
-  ws.onopen=()=>ws.send(JSON.stringify(['hello',code?'join':'new']))
-  ws.onmessage=e=>{
-   const [op,...v]=JSON.parse(e.data)
+ // Only this tab can resume its seat. Never put the ticket in a URL or Web Storage.
+ let ticket='',hostFrame,hostEnded,userName='',waiting=0,restoreUntil=0,attempt=0
+ let retryTimer,checkTimer,deadTimer,trying=null,lastPacket=0,abandon=false,overlay
+ const recovery={state:'online',attempt:0}
+ function status(state){
+  Object.assign(recovery,{state,attempt});fire('linkStatus',state)
+ }
+ function notice(text,failed=false){
+  if(!overlay){
+   overlay=document.createElement('div')
+   overlay.style='position:fixed;inset:0;display:grid;place-content:center;text-align:center;gap:16px;z-index:99999;background:#100d20ee;color:white'
+   document.body.append(overlay)
+  }
+  overlay.textContent=text
+  if(failed)for(const [label,url] of [['重新加入该房间','/?room='+code],['返回我的房间','/']]){
+   const a=document.createElement('a');a.href=url;a.textContent=label;a.style.color='#ff91c0';overlay.append(a)
+  }
+ }
+ function clearLink(){
+  clearTimeout(retryTimer);clearTimeout(checkTimer);clearTimeout(deadTimer)
+  if(trying){trying.onclose=trying.onopen=trying.onmessage=null;trying.close();trying=null}
+ }
+ function muteLink(){
+  if(!created&&connected){
+   connected=false;fire('disconnect','transport close')
+  }
+ }
+ function endRoom(reason){
+  clearLink()
+  const old=ws;ws=null;ticket='';restoreUntil=waiting=attempt=0
+  if(old){old.onclose=null;old.close()}
+  if(created){
+   status('online')
+   hostEnded();return
+  }
+  status('closed')
+  if(userName){connected=false;fire('disconnect','io server disconnect')}
+  notice(reason===4003?'房间已满':reason===4004?'房间已关闭，请房主重新邀请':reason===4005||reason===4006?'原席位已失效，请重新加入':'连接中断，请检查网络后重试',true)
+ }
+ function heartbeat(){
+  clearTimeout(checkTimer)
+  if(!ws||!ticket||abandon)return
+  checkTimer=setTimeout(()=>{
+   if(!ws||ws.readyState!==1)return
+   if(Date.now()-lastPacket<11000)return heartbeat()
+   const socket=ws
+   socket.send('ep:ping')
+   clearTimeout(deadTimer)
+   deadTimer=setTimeout(()=>{if(socket===ws)lost(socket,1006)},7500)
+  },16000)
+ }
+ function bindSocket(socket){
+  ws=socket;trying=null;lastPacket=Date.now()
+  socket.onclose=e=>lost(socket,e.code)
+  socket.onmessage=e=>{
+   if(ws!==socket)return
+   lastPacket=Date.now();clearTimeout(deadTimer)
+   if(e.data==='ep:pong')return
+   try{
+    const msg=JSON.parse(e.data)
+    if(created)return hostFrame(msg)
+    if(msg[0]==='hostWaiting'){
+     waiting=Date.now()+68000;status('host');muteLink()
+     clearTimeout(retryTimer)
+     retryTimer=setTimeout(()=>endRoom(4005),68000)
+    }else if(msg[0]==='hostBack'){
+     clearTimeout(retryTimer);waiting=0;status('online')
+     if(!connected){connected=true;fire('connect')}
+    }else if(connected)receive(msg)
+   }catch{}
+  }
+  heartbeat()
+ }
+ function lost(socket,reason){
+  if(ws!==socket||abandon)return
+  ws=null;socket.onclose=null;socket.close(4101,'Interrupted')
+  clearTimeout(deadTimer);clearTimeout(checkTimer)
+  if(!ticket||[4003,4004,4005,4006,1008].includes(reason))return endRoom(reason)
+  restoreUntil=waiting||Date.now()+62000;waiting=0;attempt=0
+  status('retry');muteLink();retry()
+ }
+ function retry(){
+  clearTimeout(retryTimer)
+  if(abandon||ws||trying||!restoreUntil)return
+  const left=restoreUntil-Date.now()
+  if(left<=0)return endRoom(4005)
+  const delay=Math.min(5500,500*2**Math.min(4,attempt))*(.76+.48*Math.random())
+  retryTimer=setTimeout(resume,Math.min(left,delay))
+ }
+ function resume(){
+  if(abandon||ws||trying||!restoreUntil)return
+  clearTimeout(retryTimer)
+  if(restoreUntil<=Date.now())return endRoom(4005)
+  if(!navigator.onLine){retryTimer=setTimeout(resume,2000);return}
+  attempt++;status('retry')
+  let socket
+  try{socket=trying=new WebSocket('wss://'+location.host+'/web-channel/'+number+'?via=bridge&resume=1')}
+  catch{return retry()}
+  const timer=setTimeout(()=>fail(1006),Math.min(8500,Math.max(100,restoreUntil-Date.now())))
+  function fail(reason){
+   if(socket!==trying)return
+   clearTimeout(timer);trying=null;socket.onclose=socket.onopen=socket.onmessage=null;socket.close(4101,'Interrupted')
+   if([4004,4005,4006,1008].includes(reason))endRoom(reason)
+   else retry()
+  }
+  socket.onopen=()=>socket.send(JSON.stringify(['resume',ticket]))
+  socket.onclose=e=>fail(e.code)
+  socket.onmessage=e=>{
+   if(socket!==trying)return
+   let msg
+   try{msg=JSON.parse(e.data)}catch{return fail(1006)}
+   const ok=created?msg[0]==='restored'&&msg[1]===number:
+    msg[0]==='hello'&&msg[1]===userName&&msg[2]===number&&msg[3]===false
+   if(!ok)return fail(4005)
+   clearTimeout(timer);attempt=restoreUntil=0;bindSocket(socket);status('online')
+   if(created){hostFrame(msg);hall.shared.time?.start()}
+   else {connected=true;fire('connect')}
+  }
+ }
+ addEventListener('online',resume)
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)return
+  if(restoreUntil)resume()
+  if(ticket&&ws?.readyState===1&&Date.now()-lastPacket>12000){
+   const socket=ws;socket.send('ep:ping');clearTimeout(deadTimer)
+   deadTimer=setTimeout(()=>{if(ws===socket)lost(socket,1006)},7500)
+  }
+ })
+ addEventListener('pagehide',e=>{
+  if(e.persisted)return
+  abandon=true;clearLink()
+  if(ws?.readyState===1){ws.send('["leave"]');ws.close(1000,'Left')}
+ })
+ function open(code,tries=0){
+  const hint=!tries&&new URLSearchParams(location.search).get('via')==='bridge'
+  notice(tries?'正在重新连接原房间…':'正在连接房间…')
+  let socket,timer,finished=false
+  function fail(reason){
+   if(finished)return
+   finished=true;clearTimeout(timer)
+   if(socket){socket.onmessage=socket.onopen=socket.onclose=null;socket.close()}
+   if(reason===4010&&tries<12){
+    notice('房主正在重连，恢复后会自动进入…')
+    setTimeout(()=>open(code,tries+1),Math.min(6200,1800+tries*650));return
+   }
+   if(![4001,4003,4004,1008].includes(reason)&&tries<2){
+    setTimeout(()=>open(code,tries+1),500*(tries+1));return
+   }
+   endRoom(reason)
+  }
+  try{socket=new WebSocket('wss://'+location.host+'/web-channel/'+code+(hint?'?via=bridge':''))}
+  catch{return fail(1006)}
+  timer=setTimeout(()=>fail(1006),10000)
+  socket.onopen=()=>socket.send(JSON.stringify(['hello','join',2]))
+  socket.onmessage=e=>{
+   let msg
+   try{msg=JSON.parse(e.data)}catch{return fail(1006)}
+   if(msg[0]!=='hello'||String(msg[2])!==code||msg[3]!==false)return fail(1008)
+   clearTimeout(timer);overlay?.remove();overlay=null
+   ticket=msg[4]||'';userName=msg[1]
+   bindSocket(socket);receive(msg)
+  }
+  socket.onclose=e=>fail(e.code)
+ }
+  function receive(message){
+   const [op,...v]=message
    if(op==='hello'){
     const [name,num,isNew]=v
     number=num;created=isNew;connected=true
     window.welcome={name,guide:window.webGuide,lan:[],host:false,external:false}
     history.replaceState(null,'',created?'/':'/?room='+number)
-    accept();setTimeout(()=>fire('connect'),50);return
+    accept();fire('connect');return
    }
    if(op==='ack'){const k=v.shift();acks.get(k)?.(...v);acks.delete(k);return}
    if(op==='voice'||op==='opus'||op==='screenVoice'){
@@ -43,18 +207,10 @@ const webRoom=(()=>{
    }catch{}
    fire(op,...v)
   }
-  ws.onclose=e=>{
-   if(!connected&&e.code===4001&&retries++<5)return open()
-   connected=false;fire('disconnect','io server disconnect')
-   const box=document.createElement('div')
-   box.style='position:fixed;inset:0;display:grid;place-content:center;text-align:center;z-index:99999;background:#100d20ee;color:white'
-   box.innerHTML='<h2>'+(e.code===4003?'房间已满':e.code===4004?'房间已关闭':'连接已中断')+'</h2><a style="color:#ff91c0" href="/">返回我的房间</a>'
-   document.body.append(box)
-  }
- }
+ /* PERSONAL */
  const code=new URLSearchParams(location.search).get('room')
- open(/^[1-9]\d{5}$/.test(code)?code:null)
- return window.webRoomBridge={ready,api,get number(){return number},get created(){return created}}
+ if(/^[1-9]\d{5}$/.test(code))open(code);else personal()
+ return window.webRoomBridge={ready,api,invite:()=>number?Promise.resolve(number):promote(),get number(){return number},get created(){return created}}
 })()
 function io(){return webRoom.api}
 const webFetch=window.fetch.bind(window)
@@ -63,7 +219,13 @@ window.fetch=(url,...args)=>{
  if(typeof url==='string'&&url.startsWith('/')&&!url.startsWith('//'))return webFetch('/web-api'+url,...args)
  return webFetch(url,...args)
 }
-function webInvite(){
+async function webInvite(){
+ const button=$('invite')
+ if(button.disabled)return
+ button.disabled=true
+ try{await webRoom.invite()}catch{return toast(L('开房暂不可用，仍可单人使用，请稍后重试','請稍後重試','再試行してください','Unable to host. Please retry.'))}
+ finally{button.disabled=false}
+ if(!webRoom.number||!hall.active())return
  const code=webRoom.number,url=location.origin+'/?room='+code
  modal(L('邀请朋友','邀請朋友','招待','Invite'),'<h2 style="text-align:center;letter-spacing:.18em">'+code+'</h2><canvas id="webQr" style="margin:auto;display:block;border-radius:12px"></canvas><button class="primary" id="webCopy">'+L('复制邀请链接','複製連結','リンクをコピー','Copy invitation')+'</button><p>'+L('请保持房主页面打开，关闭后房间解散。','請保持頁面開啟','この画面を閉じると終了します','Keep this tab open to host.')+'</p>')
  webQR.toCanvas($('webQr'),url,{width:186})
@@ -80,20 +242,57 @@ function webButtons(){
  const other=L('去朋友的房间','去朋友的房間','友達の部屋へ','Visit another room')
  b.onclick=enterOther
  function enterOther(){modal(other,'<p>'+L('填完六位房号后自动进入。','填完六位房號後自動進入。','6桁で自動入室します。','Enter six digits to switch automatically.')+(owner?L('切换后当前房间会解散。','切換後目前房間會解散。','現在の部屋は終了します。',' This closes your room.'):'')+'</p><input id="webCode" inputmode="numeric" maxlength="6" placeholder="000000" style="text-align:center;font-size:28px;letter-spacing:.2em"><p id="webNote"></p>')
- const input=$('webCode');input.focus()
+ const input=$('webCode'),note=$('webNote')
+ input.focus()
+ const retry=document.createElement('button')
+ retry.hidden=true;retry.textContent='重试';note.after(retry)
+ let current
+ dialog.addEventListener('close',()=>current?.abort(),{once:true})
+ input.onpaste=e=>{
+  const digits=e.clipboardData?.getData('text').normalize('NFKC').match(/(?:^|\D)([1-9]\d{5})(?!\d)/)
+  if(digits){e.preventDefault();input.value=digits[1];input.oninput()}
+ }
+ retry.onclick=()=>input.oninput()
  input.oninput=async()=>{
-  const n=input.value.replace(/\D/g,'');input.value=n
-  $('webNote').textContent=''
+  current?.abort()
+  const control=current=new AbortController()
+  const n=input.value.normalize('NFKC').replace(/\D/g,'');input.value=n
+  const valid=()=>input.isConnected&&dialog.open&&!control.signal.aborted&&input.value===n
+  retry.hidden=true;note.textContent=''
   if(n.length!==6)return
-  if(n===String(webRoom.number)){$('webNote').textContent=L('你已在这个房间','已在此房間','入室済み','Already here');return}
-  try{
-   const r=await webFetch('/web-channel/'+n,{method:'POST'})
-   if(input.value!==n||!dialog.open)return
-   if(r.ok)return top.location.replace('/?room='+n)
-   const lookup=await webFetch('/lookup',{method:'POST',headers:{'x-echo':'join'},body:n})
-   if(lookup.ok&&dialog.open&&input.value===n){const {go}=await lookup.json();if(/^[a-f0-9]{48}$/.test(go))return top.location.replace('/enter/'+go)}
-   $('webNote').textContent=L('房间未开放，请核对六位号。','請核對房號','番号を確認してください','Check room number')
-  }catch{if($('webNote'))$('webNote').textContent='连接失败，请重试'}
+  if(n===String(webRoom.number)){note.textContent=L('你已在这个房间','已在此房間','入室済み','Already here');return}
+  note.textContent='正在查找房间…'
+  async function check(path,desktop=false){
+   const task=new AbortController()
+   const cancel=()=>task.abort()
+   control.signal.addEventListener('abort',cancel)
+   const timer=setTimeout(cancel,7000)
+   try{
+    const r=await webFetch(path,{method:'POST',signal:task.signal,...(desktop?{headers:{'x-echo':'join'},body:n}:{})})
+    if(!r.ok)return {status:r.status}
+    if(!desktop)return {url:'/?room='+n+(r.headers.get('X-Echo-Route')==='bridge'?'&via=bridge':'')}
+    const {go}=await r.json()
+    return /^[a-f0-9]{48}$/.test(go)?{url:'/enter/'+go}:{status:502}
+   }catch{return {status:503}}
+   finally{clearTimeout(timer);control.signal.removeEventListener('abort',cancel)}
+  }
+  let web=await check('/web-channel/'+n)
+  for(let i=0;web.status===409&&valid()&&i<10;i++){
+   note.textContent='房主正在重连，恢复后会自动进入…'
+   await new Promise(done=>setTimeout(done,Math.min(6500,2500+i*900)))
+   if(!valid())return
+   web=await check('/web-channel/'+n)
+  }
+  if(!valid())return
+  if(web.url)return top.location.replace(web.url)
+  if(web.status===409){note.textContent='房主正在重新连接，请稍后重试';retry.hidden=false;return}
+  const desk=await check('/lookup',true)
+  if(!valid())return
+  if(desk.url)return top.location.replace(desk.url)
+  const codes=[web.status,desk.status]
+  if(codes.includes(429)){note.textContent='尝试次数较多，请稍后重试';return}
+  retry.hidden=false
+  note.textContent=codes.every(c=>c===404||c===410)?'房间未开放，请核对六位号或请房主重新邀请。':'查房超时或服务不可用，请重试或打开房主的邀请链接。'
  }}
  $('invite').hidden=false;$('invite').onclick=webInvite
  const accountName=top.echoUser?.name||L('登录 / 注册','登入 / 註冊','ログイン / 登録','Sign in / Register')

@@ -50,13 +50,14 @@
  const originalStems={guitar:'吉他',left:'吉他 · 左侧',right:'吉他 · 右侧',bass:'贝斯',piano:'钢琴 / 键盘',drums:'鼓组',vocals:'人声',other:'其他'}
  // Resolve only files already present in this user's local library or cache.
  let background=null
+ const configKey=()=>'band-config/'+prefix()
  const folderKey=()=>'band-folder/'+prefix()
  const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
  class TrackIssue extends Error{}
  async function folderTrack(item,dir,signal,report){
   if(!dir)return
-  if(await dir.queryPermission({mode:'read'})!=='granted')throw new TrackIssue('曲库读取权限已过期，请重新连接曲库。')
-  const bv=item.bv||item.biliAudio,title=norm(item.title),artist=norm(item.artist||item.author)
+  if(await dir.queryPermission({mode:'read'})!=='granted')throw new TrackIssue('曲库读取权限已过期。点「重新获取」允许本次读取。')
+  const bv=item.biliAudio||item.bv,title=norm(item.title),artist=norm(item.artist||item.author)
   const matches=[],folders=[dir]
   let visited=0
   report('正在查找个人曲库及子目录…')
@@ -68,90 +69,217 @@
     if(!/[.](mp3|flac|wav|m4a|mp4)$/i.test(handle.name))continue
     const stem=handle.name.replace(/[.][^.]+$/,''),name=norm(stem)
     const tokens=stem.split(/[^a-zA-Z0-9]+/)
-    const id=bv?tokens.includes(bv):item.id&&stem===String(item.id)
-    if(bv&&tokens.some(x=>/^BV[a-z0-9]{10}$/i.test(x))&&!id)continue
-    const cid=id&&bv&&item.cid&&tokens.includes(String(item.cid))
-    const rank=cid?4:id?3:title&&artist&&(name===title+artist||name===artist+title)?2:title&&name===title&&item.duration>0?1:0
+    let rank=0
+    if(bv&&tokens.some(x=>/^BV[a-z0-9]{10}$/i.test(x))){
+     if(!tokens.includes(bv))continue
+     // Reject an explicit, different part, even when two parts have equal lengths.
+     const part=stem.match(/(?:^|[^a-z0-9])cid[ =:._-]*(\d+)/i)?.[1]||stem.match(/BV[a-z0-9]{10}[-_. ]+(\d+)$/i)?.[1]
+     if(part&&String(item.cid||'')!==part)continue
+     rank=item.cid&&tokens.includes(String(item.cid))?4:3
+    }else if(!bv&&item.id&&/^\d+$/.test(item.id)&&(stem===String(item.id)||new RegExp('^'+item.id+'[ _.-]+').test(stem)&&title&&name.includes(title))){
+     rank=4
+    }else if(title&&artist&&(name===title+artist||name===artist+title)){
+     rank=2
+    }else if(title&&name===title&&item.duration>0){
+     rank=1
+    }
     if(rank)matches.push({handle,rank})
    }
   }
   if(!matches.length)return
   const best=matches.reduce((n,m)=>Math.max(n,m.rank),0),list=matches.filter(m=>m.rank===best)
-  if(list.length!==1)throw new TrackIssue('曲库中有多个匹配版本，请手动选择本次使用的音频或 MP4。')
-  report('正在读取曲库文件 · 在线文件由同步盘按需下载…')
-  const f=await list[0].handle.getFile()
-  if(f.size>180000000||!f.size)throw new TrackIssue('曲库文件为空或超过 180 MB。')
+  if(list.length>8||list.length>1&&!item.duration)throw new TrackIssue('曲库有多个同名文件，请选择本次使用的版本。')
+  let f
+  for(const {handle} of list){
+   signal.throwIfAborted()
+   report('正在核对版本 · '+handle.name)
+   const candidate=await waitSource(handle.getFile(),signal)
+   if(candidate.size>180000000||!candidate.size){
+    if(list.length===1)throw new TrackIssue('曲库文件为空或超过 180 MB。')
+    continue
+   }
+   if(item.duration&&!await checkedAudio(candidate,item,signal))continue
+   if(f)throw new TrackIssue('曲库中有多个匹配版本，请手动选择本次使用的音频或 MP4。')
+   f=candidate
+  }
+  if(!f)throw new TrackIssue('曲库文件与所选版本时长不符或无法解码，请核对版本或分 P。')
+  // Reading a cloud placeholder hydrates only the matched file using its sync client.
   const parts=[]
   for(let pos=0;pos<f.size;){
    signal.throwIfAborted()
-   const buf=await f.slice(pos,pos+2097152).arrayBuffer()
+   const buf=await waitSource(f.slice(pos,pos+2097152).arrayBuffer(),signal)
    if(!buf.byteLength)throw new TrackIssue('曲库文件读取中断，请重试。')
    parts.push(buf);pos+=buf.byteLength
    report('正在取回曲库文件',Math.floor(100*pos/f.size))
   }
   signal.throwIfAborted()
-  const src=new File(parts,f.name,{type:f.type})
-  if(item.duration>0&&(best<3||bv&&best<4)){
-   const seconds=await durationOf(src)
-   if(!Number.isFinite(seconds)||Math.abs(seconds-item.duration)>3)throw new TrackIssue('曲库文件与所选版本时长不符，请核对版本或分 P。')
+  return new File(parts,f.name,{type:f.type||(/\.mp4$/i.test(f.name)?'video/mp4':'')})
+ }
+
+ // A KTV job can own an audio file before the room has acknowledged its queue slot.
+ // Keep full, device-local blobs only. Never start a second KTV job from the lab.
+ const preparing=new Set(),recent=new Map()
+ function trackKey(x){
+  const bv=x?.biliAudio||x?.bv
+  return bv?'bv:'+bv+':'+(x.cid||''):x?.id?'net:'+x.id:x?.uid?'queue:'+x.uid:''
+ }
+ function sameSource(x,y){
+  if(!x||!y)return false
+  if(x.uid&&y.uid)return x.uid===y.uid
+  return !!trackKey(x)&&trackKey(x)===trackKey(y)
+ }
+ window.trackPracticeSource=(item,task)=>{
+  if(!trackKey(item))return
+  const finished=task.catch(()=>null)
+  const row={item,owner:me}
+  row.task=Promise.race([finished,new Promise(resolve=>row.ready=resolve)])
+  preparing.add(row)
+  finished.then(()=>preparing.delete(row))
+ }
+ window.rememberPracticeSource=(item,blob)=>{
+  const key=trackKey(item)
+  if(!key||!(blob instanceof Blob)||!blob.size||blob.size>180000000)return
+  recent.delete(key)
+  recent.set(key,{owner:me,blob})
+  for(const job of preparing)if(job.owner===me&&sameSource(item,job.item))job.ready(item)
+  let size=0
+  for(const [id,row] of [...recent].reverse()){
+   size+=row.blob.size
+   if(size>180000000||row.owner!==me)recent.delete(id)
   }
-  return src
+  while(recent.size>5)recent.delete(recent.keys().next().value)
+ }
+ function waitSource(task,signal){
+  signal.throwIfAborted()
+  return new Promise((resolve,reject)=>{
+   const cancel=()=>reject(signal.reason)
+   signal.addEventListener('abort',cancel,{once:true})
+   Promise.resolve(task).then(resolve,reject).finally(()=>signal.removeEventListener('abort',cancel))
+  })
+ }
+ async function checkedAudio(blob,item,signal){
+  if(!(blob instanceof Blob)||!blob.size||blob.size>180000000)return
+  if(item.duration>0){
+   const d=await waitSource(durationOf(blob).catch(()=>NaN),signal)
+   // A preview or a different live edit must not be scored as a full song.
+   if(!Number.isFinite(d)||Math.abs(d-item.duration)>Math.max(1,Math.min(3,item.duration*.02)))return
+  }
+  return blob
+ }
+ async function fromSession(item,signal,report){
+  const key=trackKey(item)
+  if(!key)return
+  const saved=recent.get(key)
+  if(saved?.owner===me){
+   const src=await checkedAudio(saved.blob,item,signal)
+   if(src)return src
+  }
+  if(key.startsWith('net:')&&typeof onlineMedia!=='undefined'){
+   const src=await checkedAudio(onlineMedia.get(String(item.id)),item,signal)
+   if(src)return src
+  }
+  const job=[...preparing].find(row=>row.owner===me&&sameSource(item,row.item))
+  if(job){
+   report('正在等 KTV 完成这首歌的音轨准备…')
+   const song=await waitSource(job.task,signal)
+   const saved=recent.get(key)
+   if(saved?.owner===me){
+    const src=await checkedAudio(saved.blob,item,signal)
+    if(src)return src
+   }
+   if(song?.file&&sameSource(song,item))item={...song,by:me}
+  }
+  const list=[item,t,...(a?.queue||[]),...(a?.lineup||[])]
+  for(const x of new Set(list)){
+   if(!sameSource(item,x)||x.by!==me&&!x.demo)continue
+   const entry=x.uid&&readyMedia.get(x.uid)
+   if(entry){
+    if(!entry.audioBlob&&!entry.ready){
+     report('正在等播放器准备完整音轨…')
+     await waitSource(entry.promise,signal)
+    }
+    const src=await checkedAudio(entry.audioBlob,item,signal)
+    if(src)return src
+   }
+   if(typeof x.file!=='string'||!x.file)continue
+   const own=await checkedAudio(localFiles.get(x.file),item,signal)
+   if(own)return own
+   if(!/^[a-z0-9_-]{8,80}$/i.test(x.file))continue
+   const res=await fetch('/audio/'+encodeURIComponent(x.file),{signal})
+   if(res.ok){
+    const src=await checkedAudio(await res.blob(),item,signal)
+    if(src)return src
+   }
+  }
  }
  async function resolve(item,signal,report){
   if(!item)return
-  if(item.demo)return (await fetch('/neon.wav')).blob()
-  if(item.key){
+  if(item.demo)return (await fetch('/neon.wav',{signal})).blob()
+  if(item.key&&item.key.startsWith(prefix())){
    const saved=await library('get',item.key)
    if(saved?.file||saved?.visual)return saved.file||saved.visual
    if(saved?.song)item={...item,...saved.song}
   }
-  const bv=item.bv||item.biliAudio
+  const active=await fromSession(item,signal,report)
+  if(active)return active
+  const bv=item.biliAudio||item.bv
   const key=String(bv||item.id||'')
-  if(!key)return folderTrack(item,await library('get',folderKey()),signal,report)
-  if(!bv&&typeof onlineMedia!=='undefined'&&onlineMedia.get(key) instanceof Blob)return onlineMedia.get(key)
-  const queued=[...(a.queue||[])].find(x=>x.by===me&&x.file&&typeof x.file==='string'&&(bv?x.biliAudio===bv||x.bv===bv:!x.biliAudio&&String(x.id)===key))
-  if(queued){
-   if(typeof localFiles!=='undefined'&&localFiles.get(queued.file) instanceof Blob)return localFiles.get(queued.file)
-   const res=await fetch('/audio/'+encodeURIComponent(queued.file),{signal})
-   if(res.ok)return res.blob()
-  }
-  const keys=await library('getAllKeys').catch(()=>[])
+  const keys=key?await library('getAllKeys').catch(()=>[]):[]
   for(const k of keys.reverse()){
+   signal.throwIfAborted()
    if(!k.startsWith(prefix()))continue
    let meta;try{meta=JSON.parse(k.slice(prefix().length))}catch{continue}
    if(String(meta[2])!==key&&(!bv||meta[0]!==item.title))continue
    const saved=await library('get',k)
-   if(bv&&saved?.song?.bv!==bv&&saved?.song?.biliAudio!==bv&&String(meta[2])!==key)continue
-   if(saved?.file||saved?.visual)return saved.file||saved.visual
+   if(!sameSource(item,saved?.song))continue
+   const src=await checkedAudio(saved.file||saved.visual,item,signal)
+   if(src)return src
   }
   if(/^BV[a-z0-9]{10}$/i.test(bv||'')){
    const res=await fetch('/band/cache/'+bv+(item.cid?'?cid='+encodeURIComponent(item.cid):''),{signal,headers:{'X-Echo-Band':'1'}})
-   if(res.ok)return res.blob()
+   if(res.ok){
+    const src=await checkedAudio(await res.blob(),item,signal)
+    if(src)return src
+   }
   }
   return folderTrack(item,await library('get',folderKey()),signal,report)
  }
+ window.openPractice=(item,pick=false)=>{
+  if(dialog.open)dialog.close()
+  openBand(item,pick)
+ }
  window.addPractice=(parent,item)=>{
-  const btn=document.createElement('button')
-  btn.className='bandAction';btn.textContent='练乐器';btn.type='button'
-  btn.onclick=()=>{if(playing||stream)return toast('请先暂停 KTV 并关麦');dialog.close();openBand(item)}
+  if(!parent)return
+  const btn=document.createElement('button'),direct=!!dialog.dataset.practice
+  btn.className='bandAction';btn.textContent=direct?'获取并分析':'练乐器';btn.type='button'
+  btn.title='直接分析，不加入 KTV 队列'
+  btn.onclick=()=>window.openPractice(item)
+  if(direct){
+   for(const other of parent.querySelectorAll('button')){
+    if(other.classList.contains('cloudRow')){
+     other.onclick=btn.onclick
+     other.querySelector('i').textContent='›'
+    }else other.hidden=true
+   }
+  }
   parent.append(btn)
  }
  entry.onclick=()=>openBand()
- async function openBand(item){
+ if(typeof renderLineup==='function'&&a)renderLineup()
+ async function openBand(item,pick){
   const stems={...originalStems}
-
-  if(playing||stream)return toast('请先暂停 KTV 并关麦，再进入本机练习')
   if(background){background();if(item)toast('已返回现有任务，请先结束此任务再换歌');return}
   const d=document.createElement('dialog');d.id='bandLab'
   d.innerHTML=`<div class="bandHead"><div><small>ECHOPARTY　 /　 STUDIO　·　分轨与读谱</small><h2>乐队练习室</h2></div><div><button id="bandBackground" hidden>后台处理</button> <button id="bandExit">返回 KTV　×</button></div></div>
-  <div id="bandIntro"><div class="bandArt"></div><h3>把想练的那一轨，留给自己</h3><p>六轨模型 + 声部分离 · 和声、弦乐、合成器为估计，可能串音</p>
+  <div id="bandIntro"><div class="bandArt"></div><h3>选一首歌，分轨练习</h3><p>选曲后自动取回个人曲库或本机的完整音轨，后台分离并生成乐谱。</p>
   <label>吉他 <select id="bandGuitarCount"><option value="6">六弦</option><option value="7">七弦 · B1</option></select></label> <label>贝斯 <select id="bandBassCount"><option value="4">四弦</option><option value="5">五弦 · B0</option></select></label> <label>双吉他 <select id="bandRoles"><option value="roles">主音 / 节奏（估计）</option><option value="pan">左侧 / 右侧</option></select></label>
-  <div class="bandSources"><input hidden id="bandFile" type="file" accept=".mp3,.flac,.wav,.mp4,.m4a"><button class="bandHot" id="bandChoose" disabled>选择音频 / MP4</button> <button id="bandProjectOpen">打开工程</button><input hidden type="file" id="bandProjectFile" accept=".echoband"> <button id="bandFind">搜索 / 网易云歌单</button><button hidden id="bandInstall">安装六轨模型</button><button id="bandFolder">连接本机 / 同步盘曲库</button><button id="bandRetry" hidden>重新获取</button><button hidden id="bandForget">断开曲库</button></div><p id="bandSelected"></p>
+  <div class="bandSources"><input hidden id="bandFile" type="file" accept=".mp3,.flac,.wav,.mp4,.m4a"><button class="bandHot" id="bandFind">搜索歌曲 / 视频 / 歌单</button><button id="bandChoose" disabled>选择音频 / MP4</button> <button id="bandProjectOpen">打开工程</button><input hidden type="file" id="bandProjectFile" accept=".echoband"><button hidden id="bandInstall">安装六轨模型</button><button id="bandFolder">连接本机 / 同步盘曲库</button><button id="bandRetry" hidden>重新获取</button><button hidden id="bandForget">断开曲库</button></div><button id="bandCurrent" hidden></button><p id="bandSelected"></p>
   <p id="bandHint">WAV / FLAC / MP3 / MP4　·　最长 10 分钟　·　最大 180 MB</p>
   <progress hidden id="bandProgress" max="100"></progress></div>
   <div id="bandMix" hidden>
-  <button id="bandFocus" aria-pressed="true">专注读谱</button>
-  <video id="bandVideo" hidden muted playsinline></video><strong id="bandName"></strong> <button id="bandProjectSave" title="含音轨及所选视频，仅存本机">保存工程</button> <small id="bandProjectState"></small>
+  <section class="bandProjectBar"><button id="bandFocus" aria-pressed="true">专注读谱</button>
+  <strong id="bandName"></strong> <button id="bandProjectSave" title="含音轨及所选视频，仅存本机">保存工程</button> <small id="bandProjectState"></small></section>
+  <video id="bandVideo" hidden muted playsinline></video>
   <div class="bandTransport"><button class="bandHot" id="bandPlay">播放</button><span id="bandTime"></span><input aria-label="进度" id="bandSeek" type="range" value="0" min="0" step=".01"><select aria-label="速度" id="bandRate"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option></select><button id="bandA">设 A</button><button id="bandB">设 B</button><button id="bandClear">清除循环</button></div>
   <button id="bandAll" aria-pressed="false">显示全部声部</button><span id="bandEmpty" hidden>未检出清晰声部，可展开全部手动核对。</span>
   <details><summary>分轨混音　<span id="bandSpace"></span></summary>
@@ -174,7 +302,7 @@
   <div id="bandAnalysis" style="font-size:13px;color:#9ddcd9;line-height:1.7"></div>
   <div id="bandFretInfo"><span id="bandTune"></span><strong id="bandPosition"></strong></div>
   <div id="bandPage" hidden>
-  <div class="bandTransport"><button id="bandPrev" aria-label="上一小节">‹</button><strong id="bandPageNo"></strong><button id="bandNext" aria-label="下一小节">›</button><select aria-label="记谱乐器" id="bandPart"></select><select id="bandSpan" aria-label="每行小节数"><option value="2">两小节</option><option value="1">单小节</option><option value="4">双行预读</option></select><select id="bandZoom" aria-label="谱面缩放"><option value="1">适应宽度</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><label>跳到 <input id="bandJump" type="number" min="1" aria-label="小节序号"></label><button id="bandXML">导出 MusicXML</button><span id="bandNoteHelp"></span></div>
+  <div class="bandTransport"><button id="bandPrev" aria-label="上一小节">‹</button><strong id="bandPageNo"></strong><button id="bandNext" aria-label="下一小节">›</button><select aria-label="记谱乐器" id="bandPart"></select><select id="bandSpan" aria-label="每行小节数"><option value="2">两小节</option><option value="1">单小节</option><option value="4">双行预读</option></select><select id="bandZoom" aria-label="谱面缩放"><option value="1">适应宽度</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><label>跳到 <input id="bandJump" type="number" min="1" aria-label="小节序号"></label><label id="bandHarmonyLabel" title="显示及导出估算和弦"><input type="checkbox" id="bandHarmony" checked> 和弦</label><button id="bandXML">导出 MusicXML</button><span id="bandNoteHelp"></span></div>
   <div id="bandPaper"><div id="bandInk"></div><div id="bandCursor"></div></div></div>
   <canvas id="bandCanvas"></canvas>
   <div class="bandTransport"><button id="bandListen">开始跟弹</button><label>补偿 <input type="number" min="0" max="600" step="10" value="0" id="bandLag"> ms</label><span id="bandFeedback">本机麦克风 / 声卡 · 请戴耳机</span></div>
@@ -184,7 +312,27 @@
   const el=id=>d.querySelector('#band'+id)
   d.querySelector('.bandArt').innerHTML=Array.from({length:53},(_,i)=>'<i style="height:'+Math.round(10+56*Math.abs(Math.sin(i*.53)*Math.sin(i*.117)))+'px"></i>').join('')
   for(const m of ['4/4','3/4','2/4','5/4','6/4','7/4','3/8','5/8','6/8','7/8','9/8','11/8','12/8','13/8','15/16'])el('Meter').add(new Option(m,m))
-  el('Find').onclick=()=>{d.close();songbook()}
+  const opts=['Roles','GuitarCount','BassCount']
+  try{
+   const values=JSON.parse(localStorage.getItem(configKey())||'{}')
+   for(const k of opts){
+    const value=values[k]||localStorage.getItem('band'+k)
+    if([...el(k).options].some(o=>o.value===value))el(k).value=value
+   }
+  }catch{}
+  for(const k of opts)el(k).onchange=()=>{
+   try{localStorage.setItem(configKey(),JSON.stringify(Object.fromEntries(opts.map(id=>[id,el(id).value]))))}catch{}
+  }
+  el('Find').onclick=()=>{d.close();songbook('practice')}
+  const current=t
+  if(!item&&current&&!current.loading&&(current.by===me||current.demo)){
+   el('Current').hidden=false
+   el('Current').disabled=true
+   el('Current').textContent='分析当前曲目　'+current.title
+   el('Current').onclick=()=>{
+    item=current;el('Selected').textContent=current.title;el('Current').hidden=true;acquire()
+   }
+  }
   el('Selected').textContent=item?.title||''
   const video=el('Video')
   const tracks=[],urls=[],tabs={},levelsDB={}
@@ -200,21 +348,17 @@
   el('Background').onclick=()=>{
    if(!processing)return
    background=()=>{
-    background=null;entry.textContent='乐队练习室';d.showModal()
+    background=null;entry.textContent='乐队练习室';d.returnValue='';d.showModal()
    }
    badge('处理中');d.close('background')
   }
   d.onclose=()=>{
+   if(d.open)return
    if(d.returnValue==='background'){d.returnValue='';return}
    closed=true;abort.abort();stopCoach();cancelAnimationFrame(drawId);clearInterval(timer);pause();release();for(const url of urls)URL.revokeObjectURL(url);d.remove()}
   function mayExit(){return !dirty||confirm('校谱和节拍修改尚未保存，仍要退出吗？')}
   el('Exit').onclick=()=>{if(mayExit())d.close('exit')}
   d.oncancel=e=>{if(processing){e.preventDefault();el('Background').click()}else if(!mayExit())e.preventDefault()}
-  for(const id of ['GuitarCount','BassCount']){
-   const s=el(id)
-   if(localStorage.getItem('band'+id)===s.options[1].value)s.selectedIndex=1
-   s.onchange=()=>localStorage.setItem('band'+id,s.value)
-  }
   el('Choose').onclick=()=>el('File').click()
   function levels(){
    showSolo()
@@ -445,7 +589,7 @@
    const key=keyNow()
    const rep=levelsDB.fusion?.[key]
    el('Analysis').textContent=(levelsDB.dual?'双模型 · 吉他频谱 + Basic Pitch':'频谱分析')+
-    (rep?.candidates?'　共同检出 '+rep.confirmed+' · 疑似泛音过滤 '+rep.partials+' · 孤立高音过滤 '+rep.outliers+' · 补回 '+rep.recovered:'')+
+    (rep?.candidates?'　共同检出 '+rep.confirmed+' · 疑似泛音过滤 '+rep.partials+' · 孤立高音过滤 '+rep.outliers+' · 补回 '+rep.recovered+' · 重拨 '+(rep.restrikes||0):'')+
     (levelsDB.rawBpm&&levelsDB.rawBpm!==levelsDB.bpm?'　节拍候选 '+levelsDB.rawBpm+' → '+levelsDB.bpm+' BPM':'')
    pageSignature=null;markJumps(key)
    el('FretInfo').hidden=!tuning(key)||overview
@@ -593,10 +737,12 @@
    const [,clef,shift]=profiles[+el('Part').value]
    return tuning(key)?{strings:tuning(key).length,clef:key==='bass'?'bass':'treble',shift:12}:key==='drums'?{clef:'percussion',shift:0}:{clef,shift}
   }
+  const chartChords=()=>el('Harmony').checked?levelsDB.chords:null
+  el('Harmony').onchange=()=>{layoutKey='';draw(tracks[0].media.currentTime,true)}
   el('XML').onclick=()=>{
    const key=keyNow()
    try{
-    const xml=window.EchoNotation.xml(bars,metaNotes[key],profile(key),key,tuning(key))
+    const xml=window.EchoNotation.xml(bars,metaNotes[key],profile(key),key,tuning(key),chartChords())
     const url=URL.createObjectURL(new Blob([xml],{type:'application/vnd.recordare.musicxml+xml'}))
     save(url,trackName(key)+'.musicxml');setTimeout(()=>URL.revokeObjectURL(url),60000)
    }catch{fail(Error('无法导出，请核对拍号和音符'))}
@@ -604,6 +750,7 @@
   function drawPage(time){
    const key=keyNow(),tab=tuning(key),drum=key==='drums',paper=el('Paper'),ink=el('Ink')
    if(sheetKey!==key){
+    el('HarmonyLabel').hidden=!levelsDB.chords?.length
     sheetKey=key;el('Part').value=String(({piano:7,vocals:10,harmony:10,synth:7,pad:7})[key]??0)
     el('Part').hidden=!!tab||drum
    }
@@ -634,7 +781,7 @@
      const visible=bars.slice(first,first+size)
      for(const [j,unit] of visible.entries()){
       const block=document.createElement('div');ink.append(block)
-      const pts=window.EchoNotation.render(block,unit,metaNotes[key],part,key,Math.floor(paper.clientWidth/Math.min(cols,visible.length)),first+j+1)
+      const pts=window.EchoNotation.render(block,unit,metaNotes[key],part,key,Math.floor(paper.clientWidth/Math.min(cols,visible.length)),first+j+1,chartChords())
       const svg=block.querySelector('svg'),w=parseFloat(svg.getAttribute('width')),h=parseFloat(svg.getAttribute('height'))
       const scale=+el('Zoom').value*Math.max(.72,Math.min(1,Math.floor(paper.clientWidth/Math.min(cols,visible.length))/w))
       svg.setAttribute('viewBox','0 0 '+w+' '+h)
@@ -654,8 +801,9 @@
    if(!anchors.length)return
    const j=Math.max(0,anchors.findLastIndex(a=>a[0]<=time)),[a,x,top,height]=anchors[j],[b,y]=anchors[j+1]||[a+1,x]
    const pos=x+Math.max(0,Math.min(1,(time-a)/(b-a)))*(y-x)
-   el('Cursor').style.top=top+height*.07+'px'
-   el('Cursor').style.height=height*.86+'px'
+   const inset=chartChords()?.length?height*.15:height*.07
+   el('Cursor').style.top=top+inset+'px'
+   el('Cursor').style.height=height*.93-inset+'px'
    if((time!==lastDraw||run)&&(top<paper.scrollTop-1||top+height>paper.scrollTop+paper.clientHeight+1))paper.scrollTop=top
    el('Cursor').style.transform='translateX('+pos+'px)'
    if((run||time!==lastDraw)&&(pos>paper.scrollLeft+paper.clientWidth-36||pos<paper.scrollLeft))paper.scrollLeft=pos-paper.clientWidth*.25
@@ -1091,16 +1239,23 @@
     bar.value=at;el('Time').textContent=fmt(at)+' / '+fmt(main.duration);draw(at)
    },40)
   }
-  el('File').onchange=()=>analyze(el('File').files[0])
+  let chosen
+  el('File').onchange=()=>{
+   const file=el('File').files[0]
+   if(!file)return
+   if(el('Choose').disabled){chosen=file;el('Selected').textContent=file.name;return}
+   analyze(file)
+  }
+  if(pick)el('File').click()
   async function analyze(src){
-   if(!src||busy||closed)return
+   if(!src||busy||closed||processing)return
    if(src.size>180000000)return fail(Error('文件超过 180 MB'))
    if(src.type.startsWith('video/')||/\.mp4$/i.test(src.name||'')){
     assets.video=src;video.src=URL.createObjectURL(src);urls.push(video.src);video.muted=true;video.hidden=false
     video.onerror=()=>{video.hidden=true}
    }
    processing=true;el('Background').hidden=false;el('Exit').textContent='取消任务'
-   for(const id of ['Roles','GuitarCount','BassCount','Folder','Forget','Find'])el(id).disabled=true
+   for(const id of ['Roles','GuitarCount','BassCount','Folder','Forget','Find','Current'])el(id).disabled=true
    el('Retry').hidden=true;busy=true;el('ProjectOpen').disabled=true;el('Choose').disabled=true;el('Error').textContent=''
    el('Progress').hidden=false;el('Name').textContent=item?.title||src.name||'练习音轨'
    try{
@@ -1137,8 +1292,8 @@
     if(item&&!busy&&!el('Choose').disabled)await acquire()
    }catch(e){if(e.name!=='AbortError')el('Hint').textContent='无法连接目录，请选择本机音频'}
   }
-  el('Retry').onclick=()=>acquire()
-  async function acquire(){
+  el('Retry').onclick=()=>acquire(true)
+  async function acquire(requestRead=false){
    if(processing||closed||busy)return
    const controls=['Choose','Folder','ProjectOpen','Find','Forget']
    const report=(text,pct)=>{
@@ -1154,8 +1309,15 @@
    report('正在匹配已授权曲库和当前缓存…')
    let src
    try{
+    if(requestRead){
+     try{
+      const dir=await library('get',folderKey())
+      if(!closed&&dir&&await dir.queryPermission({mode:'read'})!=='granted')await dir.requestPermission({mode:'read'})
+     }catch{}
+    }
+    if(closed)return
     src=await resolve(item,abort.signal,report)
-    if(!src)throw new TrackIssue('没有找到可取回的音轨。请连接含有该版本的个人曲库或同步盘目录。')
+    if(!src)throw new TrackIssue('没有找到这版的完整音轨。连接个人曲库一次，之后选歌会自动读取或从同步盘下载。')
     if(!src.size||src.size>180000000)throw new TrackIssue('音轨为空或超过 180 MB。')
    }catch(e){
     if(closed)return
@@ -1166,7 +1328,12 @@
     processing=false;el('Background').hidden=true;el('Exit').textContent='返回 KTV　×'
     controls.forEach(k=>el(k).disabled=false)
    }
-   if(!closed&&!busy){el('Progress').value=0;report('音轨已就绪，正在开始分轨…');return analyze(src)}
+   if(!closed&&!busy){
+    el('Progress').value=0;report('音轨已就绪，正在开始分轨…')
+    const task=analyze(src)
+    if((playing||stream)&&processing&&d.open)el('Background').click()
+    return task
+   }
   }
   async function setup(){
    try{
@@ -1176,12 +1343,13 @@
      el('Install').hidden=st.installing||st.available||!st.supported
      if(!st.supported&&!st.available){
       el('Hint').textContent='本机可打开已保存的练习工程。新音频分析请使用 Windows x64 桌面版。'
-      el('Folder').hidden=el('Find').hidden=el('Roles').disabled=true
+      el('Current').hidden=el('Folder').hidden=el('Find').hidden=el('Roles').disabled=true
       return
      }
      if(st.available){
-      el('Choose').disabled=false;el('Hint').textContent='MP4 / WAV / FLAC / MP3 · 10 分钟以内 · 180 MB'
-      if(item)await acquire()
+      el('Current').disabled=el('Choose').disabled=false;el('Hint').textContent='MP4 / WAV / FLAC / MP3 · 10 分钟以内 · 180 MB'
+      if(chosen)await analyze(chosen)
+      else if(item)await acquire()
       return
      }
      if(!st.installing){el('Hint').textContent=st.issue||'首次安装下载约 410 MB，建议预留 3 GB 空间。仅需一次。';return}

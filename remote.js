@@ -11,7 +11,7 @@ module.exports=function remote(app,io,rooms,user,port,sessions,entrance){
  function close(){
  let prev=active;active=null
  if(!prev)return
- prev.setNumber?.('');clearTimeout(prev.timer)
+ prev.health?.(null);prev.setNumber?.('');clearTimeout(prev.timer)
  for(const s of io.sockets.sockets.values())if(external(s.request)&&!lan.from(s.request))s.disconnect(true)
  prev.stopRelay?.();prev.child?.kill()
  prev.done?.(false)
@@ -65,6 +65,12 @@ module.exports=function remote(app,io,rooms,user,port,sessions,entrance){
   if(a.number===value)return
   a.number=value
   io.to(code).emit('roomNumber',value)
+ }
+ b.health=value=>{
+  if(value&&active!==b)return
+  for(const peer of io.sockets.sockets.values()){
+   if(peer.rooms.has(code)&&local(peer.request)&&user(peer.request)===name)peer.emit('relayHealth',value)
+  }
  }
  b.fixed=entrance(name)
  active=b

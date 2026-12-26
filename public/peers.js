@@ -21,29 +21,48 @@ function handlePeers(){
  if(!hall.active()||!a||!s.connected||!window.RTCPeerConnection)return
  for(const [name,r] of peers)if(!a.people.includes(name)){r.pc.close();peers.delete(name)}
  for(const name of a.people){
- if(name===me||peers.has(name)||!a.remote?.length||(!a.remote.includes(name)&&!externalGuest))continue
- if(a.people.indexOf(me)<a.people.indexOf(name)&&performance.now()>=(peerRetry.get(name)||0)){
-  peerRetry.set(name,performance.now()+12000);createPeer(name,true)
+ if(name===me||a.reconnecting?.includes(name)||peers.has(name)||!a.remote?.length||(!a.remote.includes(name)&&!externalGuest))continue
+ if(a.people.indexOf(me)<a.people.indexOf(name)&&Date.now()>=(peerRetry.get(name)?.at||0)){
+  const failures=(peerRetry.get(name)?.failures||0)+1
+  // Retry the first lost offer promptly, then ease off if this pair needs relay.
+  const delay=Math.min(90000,9500*2**Math.min(4,failures-1))
+  peerRetry.set(name,{failures,at:Date.now()+delay*(.9+.2*Math.random())})
+  createPeer(name,true)
  }
  }
 }
 // Re-attempt a failed direct path in the background, without stopping relay audio.
-const peerRetry=new Map()
+const peerRetry=hall.shared.peerRetry??=new Map()
+function repairPeers(){
+ if(!hall.active()||!s?.connected)return
+ for(const [name,r] of peers){
+  if(r.pc.connectionState==='failed'||r.pc.connectionState==='closed'||r.mic?.readyState==='closed')r.discard()
+ }
+ for(const name of peerRetry.keys())if(!peers.has(name))peerRetry.delete(name)
+ handlePeers()
+}
+window.addEventListener('online',repairPeers)
+navigator.connection?.addEventListener?.('change',repairPeers)
 setInterval(()=>{
  if(!hall.active()||!hall.shared.latest?.remote?.length)return
  for(const name of peerRetry.keys())if(!hall.shared.latest.people.includes(name))peerRetry.delete(name)
  handlePeers()
-},15000)
+},2500)
 function createPeer(name,offer){
  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]})
- const r={pc,ice:[],parts:new Map()}
+ const r={pc,ice:[],parts:new Map(),discard}
  peers.set(name,r)
- function signal(data){if(s.connected)s.emit('signal',name,data)}
+ function signal(data){if(peers.get(name)===r&&s.connected)s.emit('signal',name,data)}
  function channels(ch){
  ch.binaryType='arraybuffer'
  if(ch.label==='mic'){
  r.mic=ch
+ ch.onopen=()=>{if(peers.get(name)===r){clearTimeout(watchdog);peerRetry.delete(name)}}
+ ch.onclose=()=>{if(peers.get(name)===r)discard()}
  ch.onmessage=({data:b})=>hall.shared.views[hall.shared.mode]?.mic(name,b)
+ }else if(ch.label==='timing'){
+  r.control=ch
+  ch.onmessage=({data})=>{if(peers.get(name)===r)hall.shared.quickControl?.(name,data)}
  }else if(ch.label==='file'){
  r.file=ch
  ch.onmessage=async({data})=>{
@@ -79,40 +98,53 @@ function createPeer(name,offer){
  }
  }
  }
- pc.onicecandidate=e=>{if(e.candidate)signal({ice:e.candidate.toJSON()})}
+ // A lost offer can leave a peer in 'new' forever. Keep relay audio live during retries.
+ function discard(){
+  clearTimeout(watchdog)
+  if(peers.get(name)===r)peers.delete(name)
+  pc.close()
+ }
+ let watchdog=setTimeout(discard,offer?9500:14000)
+ pc.onicecandidate=e=>{if(e.candidate&&peers.get(name)===r)signal({ice:e.candidate.toJSON()})}
  pc.onconnectionstatechange=()=>{
-  if(!['failed','closed'].includes(pc.connectionState)||peers.get(name)!==r)return
+  if(peers.get(name)!==r)return
+  if(pc.connectionState==='connected'){clearTimeout(watchdog);if(r.mic?.readyState!=='open')watchdog=setTimeout(discard,6000);return}
+  if(pc.connectionState==='disconnected'){clearTimeout(watchdog);watchdog=setTimeout(discard,4500);return}
+  if(!['failed','closed'].includes(pc.connectionState))return
+  clearTimeout(watchdog)
   peers.delete(name)
   if(pc.connectionState==='failed')pc.close()
  }
  pc.ondatachannel=e=>channels(e.channel)
  if(offer){
  channels(pc.createDataChannel('mic',{ordered:true,maxPacketLifeTime:80}))
+ channels(pc.createDataChannel('timing',{ordered:false,maxRetransmits:0}))
  channels(pc.createDataChannel('file'))
- pc.createOffer().then(x=>pc.setLocalDescription(x)).then(()=>signal({desc:pc.localDescription})).catch(()=>pc.close())
+ pc.createOffer().then(x=>pc.setLocalDescription(x)).then(()=>signal({desc:pc.localDescription})).catch(discard)
  }
  return r
 }
 async function negotiate(name,msg){
  if(!hall.shared.latest?.people.includes(name)||name===me||!window.RTCPeerConnection)return
  let r=peers.get(name)
- if(msg.desc?.type==='offer'){r?.pc.close();r=createPeer(name,false)}
+ if(msg.desc?.type==='offer'){r?.discard();r=createPeer(name,false)}
  if(!r)return
  try{
  if(msg.desc){
  await r.pc.setRemoteDescription(msg.desc)
- for(let c of r.ice)await r.pc.addIceCandidate(c)
+ for(let c of r.ice)await r.pc.addIceCandidate(c).catch(()=>{})
  r.ice=[]
  if(msg.desc.type==='offer'){
  await r.pc.setLocalDescription(await r.pc.createAnswer())
  s.emit('signal',name,{desc:r.pc.localDescription})
  }
- }else if(msg.ice){if(r.pc.remoteDescription)await r.pc.addIceCandidate(msg.ice);else r.ice.push(msg.ice)}
- }catch{r.pc.close()}
+ }else if(msg.ice){if(r.pc.remoteDescription)await r.pc.addIceCandidate(msg.ice).catch(()=>{});else if(r.ice.length<64)r.ice.push(msg.ice)}
+ }catch{r.discard()}
 }
 // Use one framed datagram format in both modes. This prevents a late KTV
 // packet from being played as movie chat. Timestamp is independent of scoring.
 function transmit(uid,buffer,pitch,at,stamp,mix){
+ if(!s.connected||s.recovery&&s.recovery.state!=='online')return
  const sent=[]
  let data
  for(const [name,r] of peers)if(r.mic?.readyState==='open'&&r.pc.connectionState==='connected'&&r.mic.bufferedAmount<4096){

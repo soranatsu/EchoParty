@@ -5,7 +5,7 @@ async function identityRequest(op,data={}){
  return (await r.json()).user
 }
 window.redrawProfile=()=>{
- if(!document.getElementById('account')||!webRoom.number)return
+ if(!document.getElementById('account')||!webRoom.api.connected)return
  webButtons()
  const root=document.getElementById('epProfile')
  if(root)renderProfile(root)

@@ -39,7 +39,7 @@ const audience=(()=>{
   // keep a single late datagram from making the accompaniment hunt for tempo.
   need=Math.min(limit,need)
   if(initial||need>target+.009)target=need
-  else if(need<target-.025)target=Math.max(need,target-.025*elapsed)
+  else if(need<target-.025)target=Math.max(need,target-(target-need>.08 ? .072 : .036)*elapsed)
   else if(!need&&target<=.025)target=0
  }
  function begin(){
@@ -82,23 +82,31 @@ const audience=(()=>{
   if(age>1.65||age<-.6)return {drop:true}
   let p=profiles.get(name)
   if(!p||now-p.updated>1500||p.direct!==direct){
-   p={direct,ages:[],updated:now,computed:0,need:Math.max(.055,age+.035)}
+   p={direct,ages:[],bucket:-Infinity,updated:now,computed:now,need:Math.min(limit,Math.max(.055,age+.028))}
    profiles.set(name,p)
   }
   p.updated=now
-  p.ages.push(Math.max(0,age));if(p.ages.length>90)p.ages.shift()
-  if(p.ages.length===6||now-p.computed>180){
-   const sorted=p.ages.slice().sort((a,b)=>a-b)
-   const high=sorted[Math.floor((sorted.length-1)*.92)]
+  // One fresh observation per arrival interval. A stall can release 30 old
+  // packets in a single callback burst; they do not represent 30 slow trips.
+  if(now-p.bucket>=15){
+   p.bucket=now;p.ages.push({time:now,age:Math.max(0,age)})
+  }else{
+   const current=p.ages.at(-1)
+   current.age=Math.max(0,Math.min(current.age,age))
+  }
+  if(now-p.computed>=155&&p.ages.length>=4){
+   while(p.ages.length>4&&now-p.ages[0].time>1850)p.ages.shift()
+   const sorted=p.ages.map(x=>x.age).sort((a,b)=>a-b)
+   const high=Math.max(sorted[Math.floor((sorted.length-1)*.92)],Math.min(...p.ages.slice(-5).map(x=>x.age)))
    const spread=high-sorted[Math.floor((sorted.length-1)*.5)]
-   p.need=Math.min(limit,high+Math.min(.09,.033+spread*.35))
+   p.need=Math.min(limit,high+Math.min(.075,(direct ? .020 : .039)+spread*.22))
    p.computed=now
   }
   plan()
   if(!t.bv&&(music.seeking||music.readyState<2||music.paused&&!remaining()))return {drop:true}
   const rate=t.bv?1:music.playbackRate
   const wait=remaining()+(start-mediaClock())/rate
-  if(wait>limit+.22||wait<-.65)return {drop:true}
+  if(wait>limit+.22||wait<-.245)return {drop:true}
   return {wait,rate,profile:p}
  }
  function info(name){

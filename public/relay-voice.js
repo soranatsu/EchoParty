@@ -92,7 +92,8 @@ const voiceRelay=(()=>{
   if(!allowed||!s.connected)return false
   try{
    if(uid!==source?.uid)start(uid)
-   if(encoder.encodeQueueSize>8||source.frames.length>12){fallback();return false}
+   // A stalled JS task should reset only this stale queue, not change the codec of the whole room.
+   if(encoder.encodeQueueSize>8||source.frames.length>12)start(uid)
    for(let j=0;j<pcm.length;){
     const n=Math.min(frameSize-fill,pcm.length-j)
     packet.set(pcm.subarray(j,j+n),fill);j+=n;fill+=n
@@ -114,6 +115,11 @@ const voiceRelay=(()=>{
     d.decoder.close();decoders.delete(who)
    }
    let entry=decoders.get(name)
+   if(entry&&entry.frames.length>=16){
+    decoders.delete(name)
+    if(entry.decoder.state==='configured')entry.decoder.close()
+    entry=null
+   }
    if(!entry){
     entry={uid,frames:[],tick:0}
     const decoder=entry.decoder=new AudioDecoder({
@@ -132,7 +138,6 @@ const voiceRelay=(()=>{
     })
     decoder.configure(decoderConfig);decoders.set(name,entry)
    }
-   if(entry.frames.length>12)return fallback()
    entry.frames.push({pitch,at,stamp,mix})
    entry.decoder.decode(new EncodedAudioChunk({type:'key',timestamp:entry.tick++*20000,duration:20000,data:bytes}))
   }catch{fallback()}

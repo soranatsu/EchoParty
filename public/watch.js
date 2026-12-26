@@ -357,8 +357,11 @@ async function initWatch(){
  if(!hall.child)s.on('signal',negotiate)
  s.on('screenClock',(uid,rev,at,when)=>{if(a?.film?.uid===uid&&a.revision===rev&&playing){a.offset=at;a.start=when}})
  s.on('disconnect',reason=>{
- forceRejoin=true;stopTalk()
- if(hall.active()){for(const r of peers.values())r.pc.close();peers.clear()}
+ forceRejoin=true;network.reset();voiceRelay.reset()
+ if(reason==='io server disconnect'){
+  stopTalk()
+  if(hall.active()){for(const r of peers.values())r.pc.close();peers.clear()}
+ }
  $('status').textContent=L('连接中断','斷線','切断','Offline');$('status').className=''
  if(externalGuest||reason==='io server disconnect'){playing=false;release();wake()}
  })

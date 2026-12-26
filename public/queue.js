@@ -36,7 +36,10 @@ function renderLineup(){
    b.innerHTML=icon(ic);b.onclick=fn;actions.append(b)
    return b
   }
-  if(!i&&!x.loading)actions.innerHTML=icon('audio-lines')
+  if(!i&&!x.loading){
+   actions.innerHTML=icon('audio-lines')
+   if(window.openPractice)button('music','练习当前曲',()=>window.openPractice(x),'practiceHere')
+  }
   if(x.loading){
    const line=el.querySelector('.grow small:last-child')
    if(loadingJob)line.replaceWith(loadingJob.status)

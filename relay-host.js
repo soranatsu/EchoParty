@@ -22,7 +22,7 @@ module.exports=async function open(b,port,closed){
  const {url,key}=config,host=new URL(url).host
  const https=require('node:https')
  let agent=new https.Agent(b.privateOnly?{keepAlive:true}:{proxyEnv:process.env,keepAlive:true})
- let stopped=false,ws,heartbeat,retry,deadline
+ let stopped=false,ws,heartbeat,retry,deadline,failures=0
  // This lightweight registration channel is independent from the media relay.
  // If registration is down, one-time invitations and in-progress audio keep working.
  let lobby,reopen,pulse,preferred=''
@@ -61,7 +61,7 @@ module.exports=async function open(b,port,closed){
     done()
     if(socket!==lobby)return
     clearInterval(pulse);lobby=null;b.setNumber('')
-    if(!stopped)reopen=setTimeout(register,6500)
+    if(!stopped)reopen=setTimeout(register,2400+Math.random()*1500)
    })
   })
  }
@@ -85,8 +85,8 @@ module.exports=async function open(b,port,closed){
  b.stopRelay=stop
  function connect(){
   return new Promise(resolve=>{
-   let online=false,alive=true
-   const socket=ws=new WS('wss://'+host+'/host/'+b.secret,{headers:{Authorization:'Bearer '+key},agent,perMessageDeflate:false,handshakeTimeout:16500,maxPayload:8*1024*1024})
+   let online=false,alive=true,pingAt=0,watchdog
+   const socket=ws=new WS('wss://'+host+'/host/'+b.secret,{headers:{Authorization:'Bearer '+key},agent,perMessageDeflate:false,handshakeTimeout:deadline?8500:16500,maxPayload:8*1024*1024})
    const send=data=>{if(socket.readyState===WS.OPEN)socket.send(data)}
    const json=obj=>send(JSON.stringify(obj))
    function binary(id,chunk){
@@ -94,24 +94,39 @@ module.exports=async function open(b,port,closed){
     buf.writeUInt32BE(id,0);chunk.copy(buf,4);send(buf)
    }
    socket.on('open',()=>{
-    debug('online');online=true;deadline=0;b.recovering=false
+    if(socket!==ws||stopped)return socket.terminate()
+    debug('online');online=true;deadline=failures=0;b.recovering=false
     if(b.url)register()
-    heartbeat=setInterval(()=>{
+    // Use WebSocket control frames on the actual relay, not the room directory.
+    const probe=()=>{
+     if(stopped||socket!==ws||socket.readyState!==WS.OPEN)return
      if(!alive)return socket.terminate()
-     alive=false;socket.ping()
-    },16000)
+     alive=false;pingAt=performance.now();socket.ping()
+     clearTimeout(watchdog)
+     watchdog=setTimeout(()=>{if(!alive&&socket===ws)socket.terminate()},9000)
+    }
+    b.health?.({state:'online',rtt:null})
+    heartbeat=setInterval(probe,15000);probe()
     resolve(true)
    })
-   socket.on('pong',()=>{alive=true})
+   socket.on('pong',()=>{
+    if(alive||socket!==ws||stopped)return
+    alive=true;clearTimeout(watchdog)
+    b.health?.({state:'online',rtt:Math.round(performance.now()-pingAt)})
+   })
    socket.on('error',e=>debug('network',e.code||e.message.replace(/[\w.-]+\.workers\.dev|[a-z0-9]{22,}/gi,'[redacted]')))
    socket.on('close',()=>{
+    clearTimeout(watchdog)
+    if(socket!==ws)return resolve(false)
     clearInterval(heartbeat);unlist()
     for(const id of channels.keys())end(id)
     if(stopped||(!online&&!deadline))return resolve(false)
-    if(!deadline)deadline=Date.now()+45000
+    if(!deadline)deadline=Date.now()+60000
     if(Date.now()>deadline){stop();closed();return}
     b.recovering=true
-    retry=setTimeout(connect,1500)
+    const delay=Math.min(5200,450*2**Math.min(4,failures++))*(.75+.5*Math.random())
+    b.health?.({state:'retry',attempt:failures})
+    retry=setTimeout(()=>{if(!stopped)connect()},delay)
    })
    socket.on('message',(data,isBinary)=>{
     if(socket!==ws||stopped)return

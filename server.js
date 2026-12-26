@@ -221,14 +221,16 @@ function rememberSong(room,song){
 }
 // All listeners must support Opus before any speaker switches. A legacy guest restores PCM.
 function updateVoiceCodec(a){
- const enabled=a.people.length>1&&a.people.every(n=>members.get(a.code+n)?.s.data.opus===true)
+ const active=a.people.map(n=>members.get(a.code+n)?.s).filter(Boolean)
+ const enabled=active.length>1&&active.every(peer=>peer.data.opus===true)
  io.to(a.code).emit('voiceCodec',enabled)
 }
 const parked=new WeakMap()
 function sync(a){
  if(a.autoStart&&!a.queue.length)a.autoStart=false
  const remotePeople=a.people.filter(n=>members.get(a.code+n)?.remote)
- const snapshot={...a,queueVersion:2,remote:remotePeople,now:Date.now()}
+ a.frame=(a.frame||0)+1
+ const snapshot={...a,queueVersion:2,remote:remotePeople,reconnecting:a.people.filter(n=>leaving.has(a.code+':'+n)),now:Date.now()}
  if(a.mode==='watch'){snapshot.queue=[];delete snapshot.recent}
  else{delete snapshot.film;delete snapshot.upNext}
  io.to(a.code).emit('state',snapshot)
@@ -240,6 +242,7 @@ function transport(a){
  const t=a.queue[0]
  const patch={uid:t.uid,start:a.start,offset:a.offset,now:Date.now(),revision:t.revision||0,autoStart:!!a.autoStart,choir:a.choir,mics:a.mics||[],mixEpoch:a.mixEpoch||0,cue:a.cue||0}
  if(a.people.some(n=>{const peer=members.get(a.code+n)?.s;return peer&&peer.handshake.auth?.transportPatches!==1}))return sync(a)
+ patch.frame=a.frame=(a.frame||0)+1
  io.to(a.code).emit('transport',patch)
 }
 function advance(a,report){
@@ -289,7 +292,16 @@ io.on('connection',s=>{
  if(!code){code=key().slice(0,16);rooms.set(code,{code,mode,owner:name,locked:false,available:true,revision:0,film:null,upNext:[],choir:[],hasSeparator:hasSeparator&&remote.local(s.request),people:[],queue:[],start:0,offset:0})}
  let room=rooms.get(code),tag=code+':'+name
 
- if(room&&leaving.has(tag)){clearTimeout(leaving.get(tag));leaving.delete(tag);a=room;members.set(code+name,{s,remote:remote.external(s.request)&&!remote.lan(s.request)});s.join(code);cb(code);sync(a);return}
+ // The same authenticated session and a per-tab nonce can replace a half-open socket.
+ const prior=members.get(code+name)?.s,nonce=s.handshake.auth?.tab
+ const replacing=prior&&typeof nonce==='string'&&/^[a-f0-9]{32}$/.test(nonce)&&prior.handshake.auth?.tab===nonce&&
+  prior.request.headers.cookie?.match(sessionCookie)?.[1]===s.request.headers.cookie?.match(sessionCookie)?.[1]
+ if(room&&(leaving.has(tag)||replacing)){
+  clearTimeout(leaving.get(tag));leaving.delete(tag)
+  a=room;members.set(code+name,{s,remote:remote.external(s.request)&&!remote.lan(s.request)})
+  if(prior&&prior!==s)prior.disconnect(true)
+  s.join(code);cb(code);sync(a);return
+ }
  if(typeof code!=='string'||!room||room.people.length>=12||room.people.includes(name))return cb(false)
  a=room;a.people.push(name);members.set(code+name,{s,remote:remote.external(s.request)&&!remote.lan(s.request)});s.join(code);cb(code);sync(a)
  })
@@ -312,10 +324,13 @@ io.on('connection',s=>{
   if(!a||!info||info.mode!==a.mode||Date.now()-lastStats<1200)return
   lastStats=Date.now()
   const stats={mode:a.mode}
-  for(const k of ['rtt','jitter','delta','buffer','timeouts']){
+  for(const k of ['rtt','p90','jitter','delta','buffer','timeouts']){
    stats[k]=Number.isFinite(info[k])?Math.round(Math.max(k==='delta'?-60000:0,Math.min(60000,info[k]))):null
   }
-  s.to(a.code).volatile.emit('linkStats',name,stats)
+  for(const who of a.people)if(who!==name){
+   const ms=info.heard?.[who]
+   members.get(a.code+who)?.s.volatile.emit('linkStats',name,{...stats,voice:Number.isFinite(ms)&&ms>0&&ms<4000?Math.round(ms):null})
+  }
  })
  // Reserve a position before asynchronous acquisition, even across different guests.
  s.on('reserve',(title,ack)=>{
@@ -470,10 +485,14 @@ io.on('connection',s=>{
  })
  s.on('voice',(id,b,p,at,sent,ts,mix)=>{if(a?.mode==='ktv'&&validMix(mix)&&Number.isFinite(p)&&p>=0&&p<120&&a.start&&a.queue[0]?.uid===id&&(a.queue[0].by===name||a.choir?.includes(name))&&Buffer.isBuffer(b)&&b.length>0&&b.length<=4096)for(let who of a.people)if(who!==name&&!(Array.isArray(sent)&&sent.includes(who)))members.get(a.code+who)?.s.volatile.emit('voice',id,b,Number(p)||0,Number.isFinite(at)?at:null,name,Number.isFinite(ts)?ts:null,mix)})
  s.on('chat',msg=>{if(a&&cut(msg))io.to(a.code).emit('chat',name,cut(msg,150))})
- s.on('disconnect',reason=>{if(!a)return
+ s.on('disconnect',reason=>{if(!a||members.get(a.code+name)?.s!==s)return
  members.delete(a.code+name);let tag=a.code+':'+name
  leaving.set(tag,setTimeout(()=>{leaving.delete(tag);a.mics=a.mics?.filter(m=>m[0]!==name);a.choir=a.choir?.filter(n=>n!==name);a.people=a.people.filter(n=>n!==name);if(a.owner===name&&a.people.length){a.owner=a.people[0];if(a.film?.size)a.available=false}
- if(a.mode==='ktv'&&a.queue[0]?.by===name&&!a.queue[0].loading)advance(a);a.queue=a.queue.filter(t=>t.by!==name);if(!a.people.length)a.empty=Date.now();sync(a)},reason==='server namespace disconnect'?0:a.mode==='ktv'&&a.start&&a.queue[0]?.by===name?90000:9000))})
+ if(a.mode==='ktv'&&a.queue[0]?.by===name&&!a.queue[0].loading)advance(a);a.queue=a.queue.filter(t=>t.by!==name);if(!a.people.length)a.empty=Date.now();sync(a)},reason==='server namespace disconnect'?0:a.mode==='ktv'&&a.start&&a.queue[0]?.by===name?90000:reason==='client namespace disconnect'?9000:65000))
+ // Preserve the queue, but don't force unrelated listeners to go back to PCM.
+ updateVoiceCodec(a)
+ s.to(a.code).emit('peerHold',name)
+ })
 })
 setInterval(()=>{
  for(let [id,x] of sessions)if(Date.now()>x.expires)sessions.delete(id)

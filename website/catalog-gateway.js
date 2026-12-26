@@ -15,7 +15,23 @@ export default {
  }
 }
 export class Catalog extends DurableObject{
- agent=null
+ constructor(ctx,env){
+  super(ctx,env)
+  this.agent=ctx.getWebSockets('agent').find(w=>w.readyState===1)
+ }
+ webSocketMessage(socket,data){
+  if(socket!==this.agent||typeof data!=='string'||data.length>80000)return
+  try{
+   const {id,result}=JSON.parse(data)
+   const request=this.pending.get(id)
+   if(request?.socket===socket)request.finish(result)
+  }catch{}
+ }
+ webSocketClose(socket){
+  if(this.agent===socket)this.agent=null
+  for(const request of this.pending.values())if(request.socket===socket)request.finish(null)
+ }
+ webSocketError(socket){this.webSocketClose(socket);try{socket.close(1011,'Connection error')}catch{}}
  pending=new Map()
  cache=new Map()
  async fetch(req){
@@ -23,20 +39,8 @@ export class Catalog extends DurableObject{
   if(url.pathname==='/agent'){
    this.agent?.close(1000,'Reconnected')
    const [client,socket]=Object.values(new WebSocketPair())
-   socket.accept()
+   this.ctx.acceptWebSocket(socket,['agent'])
    this.agent=socket
-   socket.addEventListener('message',e=>{
-    if(typeof e.data!=='string'||e.data.length>80000)return
-    try{
-     const {id,result}=JSON.parse(e.data)
-     const request=this.pending.get(id)
-     if(request&&request.socket===socket)request.finish(result)
-    }catch{}
-   })
-   socket.addEventListener('close',()=>{
-    if(this.agent===socket)this.agent=null
-    for(const request of this.pending.values())if(request.socket===socket)request.finish(null)
-   })
    return new Response(null,{status:101,webSocket:client})
   }
   const op=url.pathname.slice(1)

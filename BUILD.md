@@ -27,9 +27,9 @@ website 包含独立的 Pages、房间、账号和 B 站公开目录服务。仓
 
 ## macOS
 
-在相应架构的 macOS 上使用 Node 24.19.0 和 Python 3，运行 npm ci --ignore-scripts，再运行 python3 desktop/mac/build.py。脚本校验依赖、签名并启动应用自测，输出 release 下的 ZIP。手动运行 macOS 工作流可构建两种架构，附件上传要求主分支对应提交存在同版本草稿。
+在 Apple 芯片的 Mac 上使用 Node 24.19.0 和 Python 3，运行 `npm ci --ignore-scripts`，再运行 `python3 desktop/mac/build.py --arm64`。脚本校验依赖、在本地签名并启动自测，输出 release 下的 ZIP。macOS 工作流仅发布 arm64 包。Intel 构建机交叉打包时只核验架构和签名。
 
-## 1.2.0 乐队练习室
+## 乐队练习室
 
 Windows 打包前须先准备两个本地运行目录。请在干净环境中操作。模型权重和运行依赖的下载地址、校验值在 desktop/band-runtime/packages.json。
 
@@ -49,3 +49,28 @@ node dev/bundle-bp.cjs
 3. 按上文准备 Node 和 WebView2 后用 desktop/build.ps1 构建。首次安装六轨模型由用户在练习室触发。macOS 只支持打开已有练习工程。
 
 人工评测可用 python desktop/score_compare.py take.echoband reference.csv left。CSV 列为 time（秒）和 midi（整数），须为同声部同时间范围。角色模式 left 为主音估计、right 为节奏估计。--offset 以秒为单位加到参考起音。匹配要求音高相同、起音相差不超过 50 ms，每个事件仅用一次。结果不评估音长、品位或演奏技巧。
+
+## 1.2.5 回归测试
+
+在源码根目录运行。需要 Node.js 24、Chrome 和带 libx264 的 FFmpeg。测试使用合成信号、测试图和内置练习曲，无需真实麦克风。网页离线测试通过 Miniflare 模拟 Cloudflare 的房间服务。
+
+```powershell
+npm ci
+npm test
+node check-jitter.cjs
+node check-relay-voice.js
+node check-audience.js
+node check-rejoin-desktop.cjs
+node check-practice-source.cjs
+node check-notation.cjs
+node website/build.cjs
+node website/web-build.cjs
+npm install --no-save --package-lock=false miniflare@5
+node check-bridge-resume.cjs
+node check-rejoin-web.cjs
+node check-rejoin-web.cjs --direct
+```
+
+在含 NumPy、SciPy 和 SoundFile 的 Python 环境下运行 `python check-transcription.py`。已在本机安装六轨模型并准备好 Windows 运行时的开发者，还可以运行 `node check-practice-source.cjs --full` 验证从音轨复用到分轨、导出和工程重开的流程。合成测试只验证给定输入。
+
+Windows 默认发布流程要求受信任的代码签名证书。为生成明确标注的未签名版本，可以指定 `-UnsignedRelease` 和空目录中的完整版本文件名。该选项不关闭 Windows 安全检查，未签名包的 SHA-256 仅用于校验文件内容。

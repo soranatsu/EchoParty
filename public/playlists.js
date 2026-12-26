@@ -57,7 +57,7 @@ function openLists(addr,bind=false){
  }
  binding()
  back.textContent='‹ '+(addr?.kind==='list'&&cloudHome?name:add)
- back.onclick=()=>addr?.kind==='list'&&cloudHome?openLists(cloudHome):songbook()
+ back.onclick=()=>addr?.kind==='list'&&cloudHome?openLists(cloudHome):songbook(dialog.dataset.practice?'practice':undefined)
  if(!addr){
   change.hidden=true
   box.innerHTML='<form><input required id="cloudId" autocomplete="off"><button class="primary">'+L('读取歌单','讀取歌單','開く','Open')+'</button></form><p>'+L('输入网易云用户 ID 或主页链接，成功读取后绑定到当前身份。只读取公开歌单。单独打开歌单链接不会更换绑定。','輸入用戶 ID 或主頁連結即可綁定，僅讀取公開歌單。歌單連結唔會改綁定。','公開プロフィール URL または ID を登録。プレイリスト URL は登録を変更しません。','Opening a profile or user ID links it to your current identity. Only public playlists are read. Playlist URLs do not change your link.')+'</p>'
