@@ -74,23 +74,26 @@ export default {
  }
 }
 
-// Send only a negotiated view ID and the ephemeral guest name across the
-// desktop uplink. Preserve relay authentication, frame policy and both cookies.
+// Only mark a definitive answer as resolved. On upstream errors, even
+// already-open clients must be able to retry via the original /lookup route.
 async function lookupDesktop(base,code,webStatus){
  const upstream=new URL(base)
  const headers={'X-Echo-Route':'desktop','Cache-Control':'no-store','Content-Type':'application/json'}
- if(!/^https:\/\/echoparty-room-v1\.[a-z0-9-]+\.workers\.dev$/.test(upstream.origin)||!(/^[1-9]\d{5}$/.test(code)))return new Response(null,{headers,status:503})
+ const unavailable=()=>new Response(null,{status:503,headers:{'Cache-Control':'no-store'}})
+ if(!/^https:\/\/echoparty-room-v1\.[a-z0-9-]+\.workers\.dev$/.test(upstream.origin)||!(/^[1-9]\d{5}$/.test(code)))return unavailable()
  try{
-  const res=await fetch(new URL('/lookup',upstream),{method:'POST',headers:{origin:upstream.origin,'x-echo':'join'},body:code,redirect:'error',signal:AbortSignal.timeout(4500)})
+  const res=await fetch(new URL('/lookup',upstream),{method:'POST',headers:{origin:upstream.origin,'x-echo':'join'},body:code,redirect:'manual',signal:AbortSignal.timeout(4500)})
   if(res.ok){
    const {go}=await res.json()
    if(typeof go==='string'&&/^[a-f0-9]{48}$/.test(go))return new Response(JSON.stringify({go}),{headers})
-   return new Response(null,{headers,status:502})
+   return unavailable()
   }
   const status=res.status===429||webStatus===429?429:[404,410].includes(res.status)?webStatus:503
-  return new Response(null,{status,headers})
- }catch{return new Response(null,{status:503,headers})}
+  return status>=500?unavailable():new Response(null,{status,headers})
+ }catch{return unavailable()}
 }
+// Send only a negotiated view ID and the ephemeral guest name across the
+// desktop uplink. Preserve relay authentication, frame policy and both cookies.
 async function desktopView(request,path,env,upstream,site=request.url){
  const entry=/^\/enter\/[0-9a-f]{48}$/.test(path)
  if(request.method!=='GET'||request.headers.has('range')||request.headers.has('upgrade')||
@@ -310,7 +313,7 @@ async function captions(bv,part,get,preferred=''){
  for(const item of candidates.sort((a,b)=>rank(a)-rank(b)).slice(0,3)){
   const url=captionURL(item,d,cid)
   if(!url)continue
-  const resp=await fetch(url,{signal:AbortSignal.timeout(5500),redirect:'error'}).catch(()=>null)
+  const resp=await fetch(url,{signal:AbortSignal.timeout(5500),redirect:'manual'}).catch(()=>null)
   if(!resp?.ok||Number(resp.headers.get('content-length'))>4e6)continue
   const data=await resp.json().catch(()=>null)
   if(!Array.isArray(data?.body))continue

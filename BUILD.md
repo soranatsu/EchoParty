@@ -85,6 +85,7 @@ node website/web-build.cjs
 node check-guest-view.cjs
 npm install --no-save --package-lock=false miniflare@5
 node check-entry-flow.cjs
+node check-edge-runtime.cjs
 node check-bridge-resume.cjs
 node check-rejoin-web.cjs --silent
 node check-rejoin-web.cjs --direct
