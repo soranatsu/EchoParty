@@ -4,7 +4,14 @@ const qr=require('esbuild').buildSync({entryPoints:['../node_modules/qrcode/lib/
 const netVideo=fs.readFileSync('../server.js','utf8').split('async function netVideo(')[1].split("app.get('/music/:id'")[0]
 const captions=fs.readFileSync('../watch-catalog.js','utf8').split('function captionURL(')[1].split('function installCaptions(')[0]
 const worker=fs.readFileSync('site/_worker.js','utf8').split('// BEGIN PUBLIC CAPTIONS')[0].trimEnd()
-fs.writeFileSync('site/_worker.js',worker+'\n// BEGIN PUBLIC CAPTIONS\nfunction captionURL('+captions+'\nasync function netVideo('+netVideo)
+const {guestViews,renderGuest}=require('../remote.js')
+const guestTypes={}
+for(const [mode,{html,mime}] of Object.entries(guestViews())){
+ fs.writeFileSync('site/guest-'+mode+'.txt',html)
+ guestTypes[mode]=mime
+}
+const guestGlue='const guestTypes='+JSON.stringify(guestTypes)+'\n'+renderGuest.toString()+'\n'
+fs.writeFileSync('site/_worker.js',worker+'\n// BEGIN PUBLIC CAPTIONS\n'+guestGlue+'function captionURL('+captions+'\nasync function netVideo('+netVideo)
 const read=f=>fs.readFileSync('../public/'+f,'utf8')
 const rules=fs.readFileSync('rooms.js','utf8').split('\n sync(){')[1]
 if(!rules)throw Error('Stage rules missing')

@@ -16,14 +16,7 @@ module.exports=function remote(app,io,rooms,user,port,sessions,entrance){
  prev.stopRelay?.();prev.child?.kill()
  prev.done?.(false)
  }
- const bundle=file=>fs.readFileSync('public/'+file,'utf8').replaceAll('logo.svg','data:image/svg+xml;base64,'+fs.readFileSync('public/logo.svg').toString('base64'))
- .replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,file)=>'<style>'+fs.readFileSync('public/'+file,'utf8')+'</style>')
- .replace(/<script src="([^"]+)"><\/script>/g,(_,file)=>{
- const path=file.startsWith('/socket.io/')?'node_modules/socket.io/client-dist/socket.io.min.js':'public/'+file
- return '<script>'+fs.readFileSync(path,'utf8').replace(/<\/script/gi,'<\\/script')+'\n</script>'
- })
- const ktv=bundle('index.html'),theater=bundle('watch.html')
- const notes=fs.readFileSync('public/guide.json','utf8')
+ const views=guestViews()
  function install(){
  app.use(require('compression')())
  app.use((q,r,next)=>{
@@ -36,11 +29,11 @@ module.exports=function remote(app,io,rooms,user,port,sessions,entrance){
  if(process.env.LIVE_CHECK){const start=Date.now();r.on('finish',()=>console.log('entry response',r.statusCode,Date.now()-start))}
  r.cookie('access',link.secret,{secure:!testing,httpOnly:true,sameSite:'lax',maxAge:21600000})
  let id=crypto.randomBytes(16).toString('hex')
- let name='Echo·'+crypto.randomBytes(4).toString('hex')
+ const uid=crypto.randomBytes(4).toString('hex'),name='Echo·'+uid
  sessions.set(id,{user:name,expires:Date.now()+21600000})
  r.cookie('ep',id,{secure:!testing,httpOnly:true,sameSite:'lax',maxAge:21600000})
- const watch=rooms.get(link.code)?.mode==='watch',landing=watch?theater:ktv
- return r.type('html').send(landing.replace('<head>',()=>'<head><base href="/"><script>sessionStorage.share=location.origin+location.pathname;history.replaceState(null,"","/'+(watch?'watch.html':'index.html')+'#'+link.code+'");window.welcome={name:"'+name+'",external:true,lan:[],guide:'+notes+'}</script>'))
+ const mode=rooms.get(link.code)?.mode==='watch'?'watch':'ktv'
+ return sendGuest(q,r,views,mode,{uid,code:link.code})
  }
  if(!permitted(q))return r.sendStatus(403)
  if(q.path.startsWith('/remote'))return r.sendStatus(403)
@@ -48,9 +41,8 @@ module.exports=function remote(app,io,rooms,user,port,sessions,entrance){
  })
  app.get(['/hall-ktv','/hall-watch'],(q,r)=>{
   if(!user(q))return r.sendStatus(401)
-  const html=q.path==='/hall-watch'?theater:ktv
   r.set({'Cache-Control':'no-store','X-Frame-Options':'SAMEORIGIN','Content-Security-Policy':"frame-ancestors 'self'"})
-  r.type('html').send(html.replace('<head>','<head><base href="/">'))
+  sendGuest(q,r,views,q.path==='/hall-watch'?'watch':'ktv')
  })
  app.post('/remote/:op',require('express').json(),async(q,r)=>{
  let code=q.body?.code,a=rooms.get(code),name=user(q)
@@ -141,7 +133,42 @@ module.exports=function remote(app,io,rooms,user,port,sessions,entrance){
  return {install,permitted,external,local,lan:q=>!!lan.from(q),room:q=>connection(q)?.code,certificate:lan.certificate}
 }
 
+// Pages and the desktop share only the immutable interface. A relay without the
+// exact same view fingerprint still gets a normal, self-contained HTML response.
+function guestViews(){
+ const read=file=>fs.readFileSync(require('node:path').join(__dirname,file),'utf8').replace(/\r\n/g,'\n')
+ const bundle=file=>read('public/'+file).replaceAll('logo.svg','data:image/svg+xml;base64,'+Buffer.from(read('public/logo.svg')).toString('base64'))
+ .replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,file)=>'<style>'+read('public/'+file)+'</style>')
+ .replace(/<script src="([^"]+)"><\/script>/g,(_,file)=>{
+  const path=file.startsWith('/socket.io/')?'node_modules/socket.io/client-dist/socket.io.min.js':'public/'+file
+  return '<script>'+read(path).replace(/<\/script/gi,'<\\/script')+'\n</script>'
+ })
+ const views={}
+ for(const [mode,file] of [['ktv','index.html'],['watch','watch.html']]){
+  const html=bundle(file).replace('<head>',()=>'<head><base href="/"><!--echo-guest--><script>if(window.welcome)window.welcome.guide='+read('public/guide.json')+'</script>')
+  const hash=crypto.createHash('sha256').update(html).digest('hex')
+  views[mode]={html,hash,mime:'application/vnd.echoparty.view1-'+hash+'+json'}
+ }
+ return views
+}
 
-
-
-
+// Also embedded in the Pages worker by web-build. Never consume scripts from
+// the relay or interpolate arbitrary guest text into the cached interface.
+function renderGuest(html,mode,guest){
+ let boot=''
+ if(guest){
+  const {code,uid}=guest
+  if(!['ktv','watch'].includes(mode)||typeof code!=='string'||!/^[0-9a-f]{16}$/.test(code)||typeof uid!=='string'||!/^[0-9a-f]{8}$/.test(uid))throw Error('Invalid guest entry')
+  boot='<script>sessionStorage.share=location.origin+location.pathname;history.replaceState(null,"","/'+(mode==='watch'?'watch.html':'index.html')+'#'+code+'");window.welcome={name:"Echo·'+uid+'",external:true,lan:[]}</script>'
+ }
+ return html.replace('<!--echo-guest-->',()=>boot)
+}
+function sendGuest(q,r,views,mode,guest){
+ const {html,mime}=views[mode]
+ if(q.method==='GET'&&q.headers.accept?.split(',').some(v=>v.trim()===mime)){
+  return r.type(mime).send(JSON.stringify({mode,guest}))
+ }
+ return r.type('html').send(renderGuest(html,mode,guest))
+}
+module.exports.guestViews=guestViews
+module.exports.renderGuest=renderGuest

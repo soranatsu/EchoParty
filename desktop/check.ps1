@@ -13,7 +13,7 @@ try{
  }
  $verify=if($HD){'--verify-hd'}elseif($BiliAnalysis){'--verify-bili-analysis'}elseif($Video){'--verify-mv'}else{'--verify'}
  $p=Start-Process -FilePath $exe -WorkingDirectory $dir -ArgumentList $verify -WindowStyle Hidden -PassThru
- if(!$p.WaitForExit($(if($BiliAnalysis -or $HD){360000}else{175000}))){throw 'Verify timeout'}
+ if(!$p.WaitForExit($(if($env:ECHO_CHECK_BAND -eq '1'){450000}elseif($BiliAnalysis -or $HD){360000}else{175000}))){throw 'Verify timeout'}
  if ($p.ExitCode -ne 0){Get-Content "$env:LOCALAPPDATA\EchoParty\startup-error.txt" -ErrorAction SilentlyContinue;throw "Verification failed $($p.ExitCode)"}
  Get-Content "$env:LOCALAPPDATA\EchoParty\verify.txt"
 }finally{foreach($socket in $busy){$socket.Stop()}}

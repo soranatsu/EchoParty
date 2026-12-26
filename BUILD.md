@@ -65,12 +65,13 @@ node check-practice-source.cjs
 node check-notation.cjs
 node website/build.cjs
 node website/web-build.cjs
+node check-guest-view.cjs
 npm install --no-save --package-lock=false miniflare@5
 node check-bridge-resume.cjs
 node check-rejoin-web.cjs
 node check-rejoin-web.cjs --direct
 ```
 
-在含 NumPy、SciPy 和 SoundFile 的 Python 环境下运行 `python check-transcription.py`。已在本机安装六轨模型并准备好 Windows 运行时的开发者，还可以运行 `node check-practice-source.cjs --full` 验证从音轨复用到分轨、导出和工程重开的流程。合成测试只验证给定输入。
+在含 NumPy、SciPy 和 SoundFile 的 Python 环境下运行 `python check-transcription.py` 和 `python check-stem-device.py`。后者用模拟设备故障验证中途改用 CPU 后的重试和时间连续性。已在本机安装六轨模型并准备好 Windows 运行时的开发者，还可以运行 `node check-practice-source.cjs --full` 验证从音轨复用到分轨、导出和工程重开的流程。合成测试只验证给定输入。
 
 Windows 默认发布流程要求受信任的代码签名证书。为生成明确标注的未签名版本，可以指定 `-UnsignedRelease` 和空目录中的完整版本文件名。该选项不关闭 Windows 安全检查，未签名包的 SHA-256 仅用于校验文件内容。

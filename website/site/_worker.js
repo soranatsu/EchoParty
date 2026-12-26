@@ -49,6 +49,7 @@ export default {
    h.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
    return new Response(req.method==='HEAD'?null:asset.body,{status:asset.status,headers:h})
   }
+  if(/^\/guest-(?:ktv|watch)\.txt$/.test(u.pathname))return new Response(null,{status:404})
   if(/^\/(host|probe|remote|lan)(?:\/|$)/.test(u.pathname))return new Response(null,{status:404})
   if(!['GET','HEAD','POST'].includes(req.method))return new Response(null,{status:405})
   // Bridge two deployments without exposing the host API or sending the host key.
@@ -62,7 +63,40 @@ export default {
   request.headers.delete('referer')
   request.headers.delete('host')
   if(origin)request.headers.set('origin',upstream.origin)
-  return fetch(request,{redirect:'manual',cf:{cacheTtl:0}})
+  return desktopView(request,u.pathname,env,r=>fetch(r,{redirect:'manual',cf:{cacheTtl:0}}),u.origin)
+ }
+}
+
+// Send only a negotiated view ID and the ephemeral guest name across the
+// desktop uplink. Preserve relay authentication, frame policy and both cookies.
+async function desktopView(request,path,env,upstream,site=request.url){
+ const entry=/^\/enter\/[0-9a-f]{48}$/.test(path)
+ if(request.method!=='GET'||request.headers.has('range')||request.headers.has('upgrade')||
+    !entry&&!['/hall-ktv','/hall-watch'].includes(path))return upstream(request)
+ const probe=new Request(request)
+ probe.headers.set('accept',Object.values(guestTypes).join(', ')+', text/html')
+ const reply=await upstream(probe)
+ const mime=reply.headers.get('content-type')?.split(';')[0]
+ if(reply.status!==200||!Object.values(guestTypes).includes(mime))return reply
+ try{
+  const {mode,guest}=await reply.json()
+  if(!['ktv','watch'].includes(mode)||guestTypes[mode]!==mime||entry!==!!guest||!entry&&path!=='/hall-'+mode)throw Error('View mismatch')
+  const asset=await env.ASSETS.fetch(new URL('/guest-'+mode+'.txt',site))
+  if(!asset.ok)throw Error('View unavailable')
+  const html=await asset.text()
+  const sum=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(html))
+  const hash=Array.from(new Uint8Array(sum),b=>b.toString(16).padStart(2,'0')).join('')
+  if(mime!=='application/vnd.echoparty.view1-'+hash+'+json')throw Error('View changed')
+  const headers=new Headers(reply.headers)
+  for(const k of ['content-length','content-encoding','etag','content-range','transfer-encoding'])headers.delete(k)
+  headers.set('content-type','text/html; charset=utf-8')
+  headers.set('cache-control','private, no-store')
+  headers.set('x-echo-view','pages')
+  return new Response(renderGuest(html,mode,guest),{headers})
+ }catch{
+  // A mixed deployment must keep working while static assets propagate.
+  request.headers.set('accept','text/html')
+  return upstream(request)
  }
 }
 
@@ -213,6 +247,16 @@ async function webApi(u,env,req){
  return json({},{status:404})
 }
 // BEGIN PUBLIC CAPTIONS
+const guestTypes={"ktv":"application/vnd.echoparty.view1-6010d64aeea2d3c2aa3897b3ccd797d2551fae844ffc72d25bf34851abf06737+json","watch":"application/vnd.echoparty.view1-f03b95dc58af66299735ddce3fd879e1bbe6791606bbda6a47a10cd8fcef1984+json"}
+function renderGuest(html,mode,guest){
+ let boot=''
+ if(guest){
+  const {code,uid}=guest
+  if(!['ktv','watch'].includes(mode)||typeof code!=='string'||!/^[0-9a-f]{16}$/.test(code)||typeof uid!=='string'||!/^[0-9a-f]{8}$/.test(uid))throw Error('Invalid guest entry')
+  boot='<script>sessionStorage.share=location.origin+location.pathname;history.replaceState(null,"","/'+(mode==='watch'?'watch.html':'index.html')+'#'+code+'");window.welcome={name:"Echo·'+uid+'",external:true,lan:[]}</script>'
+ }
+ return html.replace('<!--echo-guest-->',()=>boot)
+}
 function captionURL(track,d,cid){
  try{
   const src=String(track.subtitle_url||'').replace(/^\/\//,'https://').replace(/^http:/,'https:')

@@ -65,8 +65,11 @@ module.exports=(app,remote,user)=>{
    }
    const timer=setTimeout(()=>p.kill(),1200000)
    require('readline').createInterface({input:p.stdout}).on('line',line=>{
+    const route=line.match(/^DEVICE (cpu|cuda) (default|busy|slow|retry)$/)
+    if(route){j.engine=route[1];j.reason=route[2]}
+    if(line==='LAYERS')j.percent=60
     const m=line.match(/^(\d+) \/ (\d+)$/)
-    if(m)j.percent=5+Math.floor(60*m[1]/m[2])
+    if(m)j.percent=5+Math.floor(50*m[1]/m[2])
     const bp=line.match(/^BP (guitar|left|right|bass|harmony|strings|synth) (\d+)$/)
     if(bp)j.percent=65+Math.floor(4*(['guitar','left','right','bass','harmony','strings','synth'].indexOf(bp[1])+(+bp[2])/100))
    })
@@ -102,7 +105,7 @@ module.exports=(app,remote,user)=>{
     await stage('score')
     j.levels=JSON.parse(fs.readFileSync(path.join(j.dir,'out','levels.json'),'utf8'))
     j.percent=100
-   }catch{j.error=j.percent?'六轨分离失败，请检查模型与显存':'无法解码，请使用 WAV、MP3、FLAC 或 MP4'}
+   }catch{j.error=!j.percent?'无法解码，请使用 WAV、MP3、FLAC 或 MP4':j.percent>=94?'乐谱分析失败，请检查可用内存后重试':j.percent>=55?'乐器声部分析失败，请检查可用内存后重试':'六轨分离未完成，请检查模型和可用内存后重试'}
   })
  })
  app.use('/band/:id',(q,r,next)=>{
@@ -110,7 +113,7 @@ module.exports=(app,remote,user)=>{
   if(!j||j.owner!==user(q))return r.sendStatus(404)
   j.touch=Date.now();q.job=j;next()
  })
- app.get('/band/:id',(q,r)=>r.json({progress:q.job.percent,error:q.job.error,levels:q.job.levels}))
+ app.get('/band/:id',(q,r)=>r.json({progress:q.job.percent,error:q.job.error,levels:q.job.levels,engine:q.job.engine,reason:q.job.reason}))
  app.post('/band/:id/close',(q,r)=>{clean(q.job);r.sendStatus(204)})
  app.get('/band/:id/:file',(q,r)=>{
   if(q.job.percent!==100||!/^(guitar|left|right|bass|drums|other|vocals|piano|harmony|strings|synth|pad)\.(wav|mid|txt|tab\.json)$/.test(q.params.file))return r.sendStatus(404)

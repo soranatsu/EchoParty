@@ -88,6 +88,19 @@ Object.assign(process.env,{TESTING:'1',PORT:'16672',TLS_PORT:'16673',BIND:'127.0
   assert.equal(await p.locator('#bandRetry').isVisible(),false,await p.innerText('#bandHint'))
   await exit()
   assert.deepEqual(requests.splice(0),['/band/start'])
+  await p.click('#bandRoom')
+  await p.waitForSelector('#bandChoose:enabled')
+  await p.click('#bandFind')
+  await p.fill('#q','album Test song')
+  await p.waitForSelector('#bandLibrary .bandAction')
+  assert.equal(await p.locator('#bandLibrary .bandAction').count(),2)
+  assert.deepEqual(requests,[])
+  if(process.env.ECHO_TEST_SCREENSHOT)await p.screenshot({path:process.env.ECHO_TEST_SCREENSHOT.replace('.png','-library.png')})
+  await p.locator('#bandLibrary .row').filter({hasText:'EchoParty - Test song'}).locator('.bandAction').click()
+  await p.waitForFunction(()=>$('bandProgress').value===10)
+  await exit()
+  assert.deepEqual(requests.splice(0),['/band/start'])
+  console.log('Name-only personal search and direct local import OK')
   await p.evaluate(async()=>{
    await library('delete','band-folder/'+prefix())
    window.trackPracticeSource({id:123456},new Promise(r=>window.finishMeta=r))
@@ -102,6 +115,29 @@ Object.assign(process.env,{TESTING:'1',PORT:'16672',TLS_PORT:'16673',BIND:'127.0
   await exit()
   assert.deepEqual(requests.splice(0),['/band/start'])
   console.log('Cold library lookup with preview collision, single active audio hand-off OK')
+  await p.reload()
+  await p.waitForFunction(()=>typeof t!=='undefined'&&t?.demo&&window.openPractice!==undefined)
+  // Hold the companion video pending. The practice job only needs audio.
+  let finishAudio,finishVideo
+  const audio=new Promise(r=>finishAudio=r),video=new Promise(r=>finishVideo=r)
+  await p.route('**/audio/fixture00audio',async r=>{await audio;await r.fulfill({path:'public/neon.wav',contentType:'audio/wav'})})
+  await p.route('**/audio/fixture00clip',async r=>{await video;await r.abort().catch(()=>{})})
+  await p.evaluate(()=>{
+   const x={uid:'audio-first',file:'fixture00audio',mv:'fixture00clip',id:654321,title:'Analysis before MV',duration:40,by:me}
+   a.lineup.push(x)
+   warm(x)
+   window.openPractice(x)
+  })
+  await p.waitForFunction(()=>$('bandHint').textContent.includes('正在等播放器'))
+  finishAudio()
+  try{
+   await p.waitForFunction(()=>$('bandProgress').value===10)
+   assert.equal(await p.evaluate(()=>readyMedia.get('audio-first').ready),false)
+  }finally{finishVideo()}
+  await p.waitForFunction(()=>readyMedia.get('audio-first')?.ready)
+  await exit()
+  assert.deepEqual(requests.splice(0),['/audio/fixture00audio','/audio/fixture00clip','/band/start'])
+  console.log('One download, started practice before the companion MV completed')
   await p.reload()
   await p.waitForFunction(()=>typeof t!=='undefined'&&t?.demo&&window.openPractice!==undefined)
   await p.evaluate(async()=>{window.testFile=await (await fetch('/neon.wav')).blob()})
@@ -139,7 +175,7 @@ Object.assign(process.env,{TESTING:'1',PORT:'16672',TLS_PORT:'16673',BIND:'127.0
  }
  await p.waitForFunction(()=>$('bandProgress').value>0||$('bandError').textContent,null,{timeout:70000})
  if(full){
-  await p.waitForFunction(()=>$('bandError').textContent||!$('bandMix').hidden,null,{timeout:240000})
+  await p.waitForFunction(()=>$('bandError').textContent||!$('bandMix').hidden,null,{timeout:360000})
   assert.equal(await p.innerText('#bandError'),'')
   await p.waitForSelector('#bandPaper svg')
   await p.waitForSelector('#bandPaper .chordSymbol')

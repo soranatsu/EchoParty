@@ -54,19 +54,108 @@
  const folderKey=()=>'band-folder/'+prefix()
  const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
  class TrackIssue extends Error{}
+ // Search only names from the connected folder. Opening the picker or searching
+ // should not hydrate cloud tracks. Read bytes only for an explicit selection.
+ const selectedFiles=new WeakMap()
+ async function* folderFiles(dir,signal,report){
+  const folders=[dir]
+  let visited=0
+  for(const folder of folders){
+   for await(const handle of folder.values()){
+    signal.throwIfAborted()
+    if(++visited%500===0)report?.('正在匹配曲库 · 已检查 '+visited+' 项')
+    if(handle.kind==='directory'){if(!handle.name.startsWith('.'))folders.push(handle);continue}
+    if(!/[.](mp3|flac|wav|m4a|mp4)$/i.test(handle.name))continue
+    yield {handle,album:folder===dir?'':folder.name}
+   }
+  }
+ }
+ async function connectLibrary(){
+  const dir=await window.showDirectoryPicker({mode:'read',id:'echo-band'})
+  await library('put',folderKey(),dir)
+  return dir
+ }
+ window.findPracticeFiles=async()=>{
+  const input=$('q'),panel=document.createElement('div'),info=document.createElement('div'),list=document.createElement('div')
+  const abort=new AbortController(),signal=abort.signal
+  const label=document.createElement('small'),connect=document.createElement('button')
+  panel.id='bandLibrary';info.className='row';label.className='grow';connect.type='button'
+  info.append(label,connect);panel.append(info,list);$('results').before(panel)
+  let dir,index,timer,limit=3
+  dialog.addEventListener('close',()=>{abort.abort();clearTimeout(timer);index=null},{once:true})
+  const active=()=>!signal.aborted&&panel.isConnected&&dialog.open
+  const hint=()=>label.textContent='已连接个人曲库 · 输入歌名、歌手或编号可直接查找'
+  const run=async()=>{
+   list.replaceChildren()
+   const terms=input.value.normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+   if(!active()||!connect.hidden||!dir)return
+   if(!terms.length){hint();return}
+   try{
+    if(!index){
+     label.textContent='正在读取曲库文件名…'
+     index=(async()=>{
+      const rows=[]
+      for await(const {handle,album} of folderFiles(dir,signal)){
+       const title=handle.name.replace(/[.][^.]+$/,'')
+       rows.push({handle,title,album,name:norm(title),key:norm(title+' '+album)})
+      }
+      return rows
+     })()
+    }
+    const q=input.value,files=await index
+    if(!active()||q!==input.value)return
+    list.replaceChildren()
+    const needle=norm(q),matches=files.filter(row=>terms.every(s=>row.key.includes(s)))
+    matches.sort((a,b)=>Number(b.name===needle)-Number(a.name===needle)||a.title.localeCompare(b.title))
+    label.textContent=matches.length?'个人曲库 · '+matches.length+' 个匹配文件':'个人曲库未找到同名文件 · 可继续搜索网易云或 B 站'
+    for(const {handle,title,album} of matches.slice(0,limit)){
+     const row=document.createElement('div'),desc=document.createElement('div'),name=document.createElement('strong'),meta=document.createElement('small')
+     row.className='row';desc.className='grow';name.textContent=title
+     meta.textContent=[album,handle.name.split('.').pop().toUpperCase(),'本机 / 同步盘'].filter(Boolean).join(' · ')
+     desc.append(name,meta);row.append(desc)
+     const item={title}
+     selectedFiles.set(item,handle)
+     window.addPractice(row,item);list.append(row)
+    }
+    if(matches.length>limit){
+     const more=document.createElement('button')
+     more.type='button';more.textContent='显示更多文件'
+     more.onclick=()=>{limit+=12;run()}
+     list.append(more)
+    }
+   }catch{
+    if(!active())return
+    index=null;connect.hidden=false;connect.textContent='重新连接'
+    label.textContent='曲库读取中断，请重新连接文件夹'
+   }
+  }
+  input.addEventListener('input',()=>{limit=3;clearTimeout(timer);timer=setTimeout(run,180)},{signal})
+  connect.onclick=async()=>{
+   connect.disabled=true
+   try{
+    if(!dir||await dir.requestPermission({mode:'read'})!=='granted')dir=await connectLibrary()
+    if(!active())return
+    index=null;connect.hidden=true;run()
+   }catch(e){if(e.name!=='AbortError')label.textContent='未取得曲库读取权限，可改选音频或 MP4'}
+   finally{connect.disabled=false}
+  }
+  panel.hidden=true
+  try{
+   dir=await library('get',folderKey())
+   if(!active()||!dir&&!window.showDirectoryPicker)return
+   connect.hidden=!!dir&&await dir.queryPermission({mode:'read'})==='granted'
+   connect.textContent=dir?'授权读取':'连接曲库'
+   label.textContent=dir?'需要允许读取已连接的个人曲库':'自动复用 KTV 完整音轨，也可以连接已有下载的文件夹'
+   panel.hidden=false
+   if(connect.hidden)run()
+  }catch{panel.hidden=true}
+ }
  async function folderTrack(item,dir,signal,report){
   if(!dir)return
   if(await dir.queryPermission({mode:'read'})!=='granted')throw new TrackIssue('曲库读取权限已过期。点「重新获取」允许本次读取。')
   const bv=item.biliAudio||item.bv,title=norm(item.title),artist=norm(item.artist||item.author)
-  const matches=[],folders=[dir]
-  let visited=0
-  report('正在查找个人曲库及子目录…')
-  for(const folder of folders){
-   for await(const handle of folder.values()){
-    signal.throwIfAborted()
-    if(++visited%500===0)report('正在匹配曲库 · 已检查 '+visited+' 项')
-    if(handle.kind==='directory'){if(!handle.name.startsWith('.'))folders.push(handle);continue}
-    if(!/[.](mp3|flac|wav|m4a|mp4)$/i.test(handle.name))continue
+  const matches=[]
+  for await(const {handle} of folderFiles(dir,signal,report)){
     const stem=handle.name.replace(/[.][^.]+$/,''),name=norm(stem)
     const tokens=stem.split(/[^a-zA-Z0-9]+/)
     let rank=0
@@ -84,7 +173,6 @@
      rank=1
     }
     if(rank)matches.push({handle,rank})
-   }
   }
   if(!matches.length)return
   const best=matches.reduce((n,m)=>Math.max(n,m.rank),0),list=matches.filter(m=>m.rank===best)
@@ -104,6 +192,10 @@
   }
   if(!f)throw new TrackIssue('曲库文件与所选版本时长不符或无法解码，请核对版本或分 P。')
   // Reading a cloud placeholder hydrates only the matched file using its sync client.
+  return readConnectedFile(f,signal,report)
+ }
+ async function readConnectedFile(f,signal,report){
+  if(!f.size||f.size>180000000)throw new TrackIssue('曲库文件为空或超过 180 MB。')
   const parts=[]
   for(let pos=0;pos<f.size;){
    signal.throwIfAborted()
@@ -196,7 +288,7 @@
    if(entry){
     if(!entry.audioBlob&&!entry.ready){
      report('正在等播放器准备完整音轨…')
-     await waitSource(entry.promise,signal)
+     await waitSource(entry.audioReady||entry.promise,signal)
     }
     const src=await checkedAudio(entry.audioBlob,item,signal)
     if(src)return src
@@ -214,6 +306,10 @@
  }
  async function resolve(item,signal,report){
   if(!item)return
+  if(selectedFiles.has(item)){
+   const f=await waitSource(selectedFiles.get(item).getFile(),signal)
+   return readConnectedFile(f,signal,report)
+  }
   if(item.demo)return (await fetch('/neon.wav',{signal})).blob()
   if(item.key&&item.key.startsWith(prefix())){
    const saved=await library('get',item.key)
@@ -1263,9 +1359,11 @@
     job=(await (await call('start','POST',data)).json()).id
     if(closed)return release()
     while(!closed){
-     const {progress,error,levels:db}=await (await call(job)).json()
+     const {progress,error,levels:db,engine,reason}=await (await call(job)).json()
      if(error)throw Error(error)
-     badge(progress+'%');el('Progress').value=progress;el('Hint').textContent=(progress<5?'解码音频':progress<65?'六轨分离与声部提取':progress<94?'Basic Pitch 识别音符':'融合音符与编排指法')+'　'+progress+'%'
+     const processor=engine==='cuda'?'GPU':engine==='cpu'?({busy:'显卡繁忙 · 使用 CPU',slow:'显卡等待过久 · 已切到 CPU',retry:'显卡不可用 · 已切到 CPU'}[reason]||'CPU'):''
+     const phase=progress<5?'解码音频':progress<55?'六轨分离'+(processor?' · '+processor:' · 正在加载模型'):progress<60?'区分两把吉他':progress<65?'分析和声、弦乐与合成器':progress<94?'Basic Pitch 识别音符':progress<100?'融合音符与编排指法':'整理谱面'
+     badge(progress+'%');el('Progress').value=progress;el('Hint').textContent=phase+'　'+progress+'%'
      if(progress===100){Object.assign(levelsDB,{extendedMix:false,guitars:null,dual:false,tuning:null,fusion:null,rawBpm:null},db);break}
      await wait(500)
     }
@@ -1286,8 +1384,7 @@
   }
   el('Folder').onclick=async()=>{
    try{
-    const dir=await window.showDirectoryPicker({mode:'read',id:'echo-band'})
-    await library('put',folderKey(),dir);el('Forget').hidden=false
+    await connectLibrary();el('Forget').hidden=false
     el('Hint').textContent='已连接曲库 · 包含子目录，在线文件由同步盘按需下载'
     if(item&&!busy&&!el('Choose').disabled)await acquire()
    }catch(e){if(e.name!=='AbortError')el('Hint').textContent='无法连接目录，请选择本机音频'}
@@ -1317,7 +1414,7 @@
     }
     if(closed)return
     src=await resolve(item,abort.signal,report)
-    if(!src)throw new TrackIssue('没有找到这版的完整音轨。连接个人曲库一次，之后选歌会自动读取或从同步盘下载。')
+    if(!src)throw new TrackIssue('没有找到这版的完整音轨。只有在线播放信息时，请连接存放音频的本机或同步盘文件夹，连接后会自动继续。')
     if(!src.size||src.size>180000000)throw new TrackIssue('音轨为空或超过 180 MB。')
    }catch(e){
     if(closed)return

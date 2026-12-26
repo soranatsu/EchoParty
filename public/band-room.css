@@ -127,3 +127,10 @@ dialog[data-practice] #body .bandAction:hover{background:#a2ffeb}
 #bandLab #bandHint{overflow-wrap:anywhere}
 #bandLab #bandHarmonyLabel{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer}
 #bandLab #bandHarmonyLabel input{margin:0;min-height:0;accent-color:#7debd4}
+#bandLibrary:not([hidden]){margin:12px 0 4px;padding:4px 12px;border:1px solid #73f3d52e;border-radius:12px;background:#73f3d508}
+#bandLibrary>.row{min-height:32px;gap:10px;border-bottom:0}
+#bandLibrary>.row small{white-space:normal;line-height:1.5;color:#a1ddd8}
+#bandLibrary>.row button{white-space:nowrap;font-size:13px;min-height:32px}
+#bandLibrary strong{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#bandLibrary .grow{min-width:0}
+#bandLibrary>div:empty{display:none}

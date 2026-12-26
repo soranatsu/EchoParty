@@ -217,6 +217,7 @@ function songbook(mode){document.body.classList.remove('showPanel')
  $('demo').onclick=()=>{demo();dialog.close()}
  if(practice){
   $('heading').textContent='练习室 · 选曲分析'
+  window.findPracticeFiles?.()
   $('local').textContent='选择音频 / MP4'
   $('local').onclick=()=>window.openPractice(null,true)
   $('demo').textContent='分析练习曲'
@@ -675,6 +676,8 @@ function warm(x){
  if(!x||x.bv)return
  if(readyMedia.has(x.uid))return readyMedia.get(x.uid)
  let e={abort:new AbortController,urls:[],ready:false}
+ let audioDone
+ e.audioReady=new Promise(resolve=>audioDone=resolve)
  readyMedia.set(x.uid,e)
  let urls=[x.demo?'/neon.mp3':x.file?'/audio/'+x.file:'/music/'+x.id]
  if(x.mv)urls.push('/audio/'+x.mv)
@@ -694,7 +697,7 @@ function warm(x){
  }catch{
  if(e.abort.signal.aborted)return
  e.fallback=true;e.urls.push(url)
- }
+ }finally{if(url===urls[0])audioDone()}
  }
  e.ready=true
  })()

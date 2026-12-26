@@ -9,14 +9,16 @@ require('./server')
  const page=async(w,h,url)=>{
  let p=await b.newPage({ignoreHTTPSErrors:true,viewport:{width:w,height:h}})
  p.on('pageerror',e=>console.error('PAGE',e));p.on('console',m=>{if(m.type()==='error')console.error(m.text().slice(0,200))})
- p.setDefaultTimeout(6500);await p.goto(url);await p.waitForFunction(()=>location.hash.length>1);await p.waitForTimeout(600);return p}
+ p.setDefaultTimeout(15000);await p.goto(url);await p.waitForFunction(()=>location.hash.length>1&&typeof s!=='undefined'&&s.connected&&typeof a!=='undefined'&&a?.people?.includes(me));return p}
  let p=await page(1360,832,'http://127.0.0.1:13896')
  if(process.env.ECHO_TEST_UI)await p.screenshot({path:'desktop.png'})
  assert.equal(await p.inputValue('#lang'),'0')
- await p.selectOption('#lang',{value:'2'});await p.waitForTimeout(900)
- assert.equal(await p.locator('#room').textContent(),'ミッドナイト')
- await p.selectOption('#lang',{value:'0'});await p.waitForTimeout(900)
- await p.waitForFunction(()=>mine())
+ // Reloading the language selector creates a new document and reconnects to the room.
+ for(const [value,label] of [['2','ミッドナイト'],['0','午夜 KTV']]){
+  await Promise.all([p.waitForEvent('load'),p.selectOption('#lang',{value})])
+  await p.waitForFunction(()=>typeof mine==='function'&&mine()&&s.connected&&!!t)
+  assert.equal(await p.locator('#room').textContent(),label)
+ }
  await p.click('#invite');await p.click('#openLAN');await p.waitForFunction(()=>$('qr')?.naturalWidth>0);await p.click('#stopLAN');await p.waitForSelector('#openLAN');await p.keyboard.press('Escape')
   await p.click('#online')
  await p.waitForFunction(()=>$('publicURL')?.value)
@@ -95,10 +97,14 @@ require('./server')
  await q.waitForFunction(()=>a.queue.length===2);await q.click('#skip')
  await q.waitForFunction(()=>t?.video)
  await q.evaluate(()=>dialog.close());await q.waitForFunction(()=>playing&&!music.paused)
- await p.waitForFunction(()=>music.videoWidth>0&&music.currentTime>1.7)
- if(process.env.ECHO_TEST_UI)await p.screenshot({path:'mv.png'})
+ const videoUid=await q.evaluate(()=>t.uid)
+ await p.waitForFunction(id=>t?.uid===id&&music.videoWidth>0&&!music.paused&&music.currentTime>.3,videoUid)
  await q.click('#play')
- await p.waitForFunction(()=>music.paused)
+ await p.waitForFunction(id=>t?.uid===id&&!playing&&music.paused&&music.videoWidth>0,videoUid)
+ // Pin the paused lyric check to the midpoint of line one, independent of render speed.
+ await q.evaluate(()=>seekTo(2))
+ await p.waitForFunction(id=>t?.uid===id&&!playing&&music.paused&&!music.seeking&&Math.abs(music.currentTime-2)<.05&&$('line').innerText==='第一行同步练习'&&$('line').firstElementChild?.style.getPropertyValue('--lit')==='100%',videoUid)
+ if(process.env.ECHO_TEST_UI)await p.screenshot({path:'mv.png'})
  console.log('MV', await p.evaluate(()=>[music.videoWidth,music.currentTime,$('line').innerText,$('next').innerText]))
  assert(await p.evaluate(()=>$('line').children[0].style.getPropertyValue('--lit')==='100%'&&$('line').lastChild.style.getPropertyValue('--lit')==='0%'))
  await q.click('#reset');await p.waitForFunction(()=>music.currentTime<.2)
@@ -119,15 +125,3 @@ require('./server')
  console.log('Transport outage OK',before[1],after)
  }finally{await b.close()}
 })().then(()=>process.exit(0),e=>{console.error(e);process.exit(1)})
-
-
-
-
-
-
-
-
-
-
-
-

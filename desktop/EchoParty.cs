@@ -130,12 +130,21 @@ class PartyWindow:Form {
   var bounds=Bounds;
   var normal=RestoreBounds;
   await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate","{\"expression\":\"document.getElementById('full').click()\",\"userGesture\":true}");
-  for(int i=0;i<30&&!fullScreen;i++)await Task.Delay(80);
-  if(!fullScreen||FormBorderStyle!=FormBorderStyle.None)throw new Exception("无法进入全屏 "+element+await core.ExecuteScriptAsync("[document.hasFocus(),document.fullscreenEnabled,!!document.fullscreenElement,typeof document.getElementById('full').onclick,document.getElementById('stage')?.className]"));
+  // The native fullscreen notification and the DOM transition can arrive in
+  // either order. Do not send a second click until both have settled.
+  bool entered=false;
+  for(int i=0;i<80;i++){
+   if(fullScreen&&core.ContainsFullScreenElement&&await core.ExecuteScriptAsync("document.fullscreenElement?.id==='"+element+"'")=="true"){entered=true;break;}
+   await Task.Delay(80);
+  }
+  if(!entered||FormBorderStyle!=FormBorderStyle.None)throw new Exception("无法进入全屏 "+element+await core.ExecuteScriptAsync("[document.hasFocus(),document.fullscreenEnabled,!!document.fullscreenElement,typeof document.getElementById('full').onclick,document.getElementById('stage')?.className]"));
   await core.ExecuteScriptAsync("document.getElementById('full').click()");
-  for(int i=0;i<30&&fullScreen;i++)await Task.Delay(80);
-  await Task.Delay(200);
-  if(fullScreen||WindowState!=beforeState||Bounds!=bounds||FormBorderStyle!=FormBorderStyle.Sizable||(beforeState==FormWindowState.Maximized&&RestoreBounds!=normal))
+  bool left=false;
+  for(int i=0;i<80;i++){
+   if(!fullScreen&&!core.ContainsFullScreenElement&&WindowState==beforeState&&Bounds==bounds&&await core.ExecuteScriptAsync("!document.fullscreenElement")=="true"){left=true;break;}
+   await Task.Delay(80);
+  }
+  if(!left||fullScreen||WindowState!=beforeState||Bounds!=bounds||FormBorderStyle!=FormBorderStyle.Sizable||(beforeState==FormWindowState.Maximized&&RestoreBounds!=normal))
    throw new Exception("全屏还原失败 "+element+" "+beforeState+" "+bounds+" -> "+WindowState+" "+Bounds+" restore "+normal+" -> "+RestoreBounds);
  }
  readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
@@ -420,10 +429,13 @@ class PartyWindow:Form {
     line+=" KTV fullscreen normal/maximized OK";
     if(Environment.GetEnvironmentVariable("ECHO_CHECK_BAND")=="1"){
      await core.ExecuteScriptAsync("$('bandRoom').click()");
-     await Task.Delay(800);
+     for(int retry=0;retry<50;retry++){
+      if(await core.ExecuteScriptAsync("Boolean($('bandFile')&&!$('bandChoose').disabled)")=="true")break;
+      await Task.Delay(150);
+     }
      if(await core.ExecuteScriptAsync("Boolean($('bandFile')&&!$('bandChoose').disabled)")!="true")throw new Exception("练习室未就绪");
-     await core.ExecuteScriptAsync("fetch('/neon.wav').then(r=>r.blob()).then(b=>{let dt=new DataTransfer();dt.items.add(new File([b],'demo.wav'));$('bandFile').files=dt.files;$('bandFile').dispatchEvent(new Event('change'))})");
-     for(int step=0;step<260;step++){
+     await core.ExecuteScriptAsync("window.originalPracticeQueue=a.queue.map(x=>x.uid).join('|');$('bandFind').click();$('demo').click()");
+     for(int step=0;step<660;step++){
       await Task.Delay(500);
       if(await core.ExecuteScriptAsync("Boolean(!$('bandMix').hidden||$('bandError').textContent)")=="true")break;
      }
@@ -434,7 +446,8 @@ class PartyWindow:Form {
      }
      if(await core.ExecuteScriptAsync("Boolean($('bandInk').querySelector('svg')&&$('bandInstrument').options.length>0&&$('bandInstrument').options.length<12)")!="true")throw new Exception("标准谱验证失败");
      await core.ExecuteScriptAsync("$('bandExit').click()");
-     line+=" Band detected stems + dual + standard notation OK";
+     if(await core.ExecuteScriptAsync("a.queue.map(x=>x.uid).join('|')===window.originalPracticeQueue")!="true")throw new Exception("练习室修改了房间队列");
+     line+=" Band direct selection, queue, detected stems, dual + standard notation OK";
     }
     if(await core.ExecuteScriptAsync("Boolean($('stage').classList.contains('albumMode') && parseFloat(getComputedStyle($('line')).fontSize)>parseFloat(getComputedStyle($('next')).fontSize))")!="true")throw new Exception("当前歌词字号异常");
     if(await core.ExecuteScriptAsync("(()=>{$('keyDown').click(); const ok=guideKey()===-1 && appliedKey===0 && requestedKey===0; $('keyReset').click(); return ok && guideKey()===0})()")!="true")throw new Exception("个人演唱标准校验失败");
@@ -465,7 +478,13 @@ class PartyWindow:Form {
      if(await core.ExecuteScriptAsync("Boolean($('mvQuality').offsetWidth && ($('mvQuality').click(),$('biliSignIn') && $('refreshBili')))")!="true")throw new Exception("MV 画质菜单未加载");
      await core.ExecuteScriptAsync("dialog.close()");
     }
-    if(await core.ExecuteScriptAsync("Boolean($('stagePlay').offsetWidth && $('mic').offsetHeight>=40 && $('keyValue') && $('autoKey') && typeof techniqueReview==='function' && $('skipIntro') && $('sungList') && typeof voiceRelay.send==='function' && typeof cloudProfile==='function')")!="true")throw new Exception("舞台控制栏验证失败");
+    // A maximized WebView may deliver its first non-fullscreen layout a few frames later.
+    for(int retry=0;retry<20;retry++){
+     result=await core.ExecuteScriptAsync("Boolean((matchMedia('(min-width:851px)').matches ? $('stagePlay') : $('play')).offsetWidth && $('mic').offsetHeight>=40 && $('keyValue') && $('autoKey') && typeof techniqueReview==='function' && $('skipIntro') && $('sungList') && typeof voiceRelay.send==='function' && typeof cloudProfile==='function')");
+     if(result=="true")break;
+     await Task.Delay(100);
+    }
+    if(result!="true")throw new Exception("舞台控制栏验证失败 "+await core.ExecuteScriptAsync("[$('stagePlay')?.offsetWidth,$('mic')?.offsetHeight,innerWidth,innerHeight,Boolean(document.fullscreenElement)]"));
     await core.ExecuteScriptAsync("settings()");
     await Task.Delay(300);
     if(await core.ExecuteScriptAsync("Boolean($('devices') && $('outputs') && $('scanDevices') && $('tapDelay') && $('voiceDelay') && navigator.mediaDevices.enumerateDevices)")!="true")throw new Exception("音频设备面板初始化失败");
