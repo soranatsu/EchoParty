@@ -156,6 +156,21 @@ const base='https://echoparty.pages.dev/',live=process.argv.includes('--live')
     assert.deepEqual(await Promise.all([h,g].map(signature)),initial)
     assert(detected<=12000)
     console.log('Silent relay detected and restored ms',detected,Date.now()-before)
+    phase='wifi handoff'
+    // Model a route change where the old WebSocket never reports onclose.
+    const stale=g.socket
+    stale.silent=true
+    await g.waitForTimeout(150)
+    const handoff=Date.now()
+    await g.evaluate(()=>{window.dispatchEvent(new Event('offline'));window.dispatchEvent(new Event('online'))})
+    await g.waitForFunction(()=>s.recovery?.state==='retry')
+    const failedAt=Date.now()-handoff
+    await g.waitForFunction(()=>s.connected&&s.recovery?.state==='online'&&playing)
+    await h.waitForFunction(()=>a.choir.length===1&&network.delay(a.choir[0])>0)
+    assert.notEqual(stale,g.socket)
+    assert.deepEqual(await Promise.all([h,g].map(signature)),initial)
+    assert(failedAt<4750)
+    console.log('Network handoff detected and restored ms',failedAt,Date.now()-handoff)
     phase='guest singing'
    }
    await drop(g,1200)

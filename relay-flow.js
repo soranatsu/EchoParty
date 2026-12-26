@@ -79,3 +79,21 @@ module.exports.forwardVoice=function forwardVoice(peer,event,...args){
  peer.emit(event,...args)
  return true
 }
+// Per connected socket. Refill continuously so a delayed batch does not
+// consume the next second of controls. Keep room for transport/clock events
+// even when voice is arriving faster than the connection can handle.
+module.exports.incomingEvents=function incomingEvents(clock=()=>performance.now()){
+ const perSecond=89,reserved=12
+ let balance=perSecond,stamp=clock()
+ return event=>{
+  const now=clock()
+  if(now>stamp){
+   balance=Math.min(perSecond,balance+(now-stamp)*perSecond/1000)
+   stamp=now
+  }
+  const audio=event==='opus'||event==='voice'||event==='screenVoice'
+  if(balance<1+(audio?reserved:0))return false
+  balance--
+  return true
+ }
+}

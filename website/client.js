@@ -32,6 +32,7 @@ const webRoom=(()=>{
  // Only this tab can resume its seat. Never put the ticket in a URL or Web Storage.
  let ticket='',hostFrame,hostEnded,userName='',waiting=0,restoreUntil=0,attempt=0
  let retryTimer,checkTimer,deadTimer,trying=null,lastPacket=0,abandon=false,overlay
+ let interrupted=false,cancelDial
  const recovery={state:'online',attempt:0}
  function status(state){
   Object.assign(recovery,{state,attempt});fire('linkStatus',state)
@@ -49,7 +50,7 @@ const webRoom=(()=>{
  }
  function clearLink(){
   clearTimeout(retryTimer);clearTimeout(checkTimer);clearTimeout(deadTimer);deadTimer=null
-  if(trying){trying.onclose=trying.onopen=trying.onmessage=null;trying.close();trying=null}
+  cancelDial?.()
  }
  function muteLink(){
   if(!created&&connected){
@@ -134,9 +135,17 @@ const webRoom=(()=>{
   try{socket=trying=new WebSocket('wss://'+location.host+'/web-channel/'+number+'?via=bridge&resume=1')}
   catch{return retry()}
   const timer=setTimeout(()=>fail(1006),Math.min(8500,Math.max(100,restoreUntil-Date.now())))
+  // A stalled TCP dial is different from waiting for a reply on an open
+  // route. Try a fresh dial once, retaining the normal deadline on retries.
+  const firstDial=attempt===1?setTimeout(()=>{if(socket.readyState===0)fail(1006)},4500):null
+  function release(){
+   clearTimeout(firstDial);clearTimeout(timer);trying=null;cancelDial=null
+   socket.onclose=socket.onopen=socket.onmessage=null
+  }
+  cancelDial=()=>{release();socket.close(4101,'Interrupted')}
   function fail(reason){
    if(socket!==trying)return
-   clearTimeout(timer);trying=null;socket.onclose=socket.onopen=socket.onmessage=null;socket.close(4101,'Interrupted')
+   cancelDial()
    if([4004,4005,4006,1008].includes(reason))endRoom(reason)
    else retry()
   }
@@ -149,7 +158,7 @@ const webRoom=(()=>{
    const ok=created?msg[0]==='restored'&&msg[1]===number:
     msg[0]==='hello'&&msg[1]===userName&&msg[2]===number&&msg[3]===false
    if(!ok)return fail(4005)
-   clearTimeout(timer);attempt=restoreUntil=0;bindSocket(socket);status('online')
+   release();attempt=restoreUntil=0;bindSocket(socket);status('online')
    if(created){hostFrame(msg);hall.shared.time?.start()}
    else {connected=true;fire('connect')}
   }
@@ -158,7 +167,21 @@ const webRoom=(()=>{
   if(restoreUntil)return resume()
   if(Date.now()-lastPacket>=1500)probe()
  }
- addEventListener('online',wake)
+ addEventListener('offline',()=>{
+  if(abandon||!ticket)return
+  interrupted=true
+  // A half-built socket cannot move to a new network. An established one
+  // may survive a brief switch, so don't evict its guest without a probe.
+  if(trying){cancelDial();retry()}
+ })
+ addEventListener('online',()=>{
+  if(!interrupted)return wake()
+  interrupted=false
+  if(restoreUntil)return resume()
+  if(abandon||!ws)return
+  clearTimeout(deadTimer);deadTimer=null
+  probe(3000)
+ })
  addEventListener('pageshow',e=>{if(e.persisted)wake()})
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()})
  addEventListener('pagehide',e=>{

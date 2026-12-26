@@ -2,7 +2,30 @@
 // are in flight. Replay a realistic batch from two singers in one Node turn.
 const assert=require('node:assert/strict'),http=require('node:http'),{once}=require('node:events')
 const {Server}=require('socket.io'),{io:client}=require('socket.io-client')
-const {forwardVoice}=require('./relay-flow')
+const {forwardVoice,incomingEvents}=require('./relay-flow')
+function ingress(){
+ let now=0
+ const allow=incomingEvents(()=>now)
+ let accepted=0
+ // A long uplink gap delivers many valid Opus frames in one read. Continuous
+ // control and keepalives must not be starved even if the oldest audio is late.
+ for(let i=0;i<150;i++)if(allow(['voice','screenVoice','opus'][i%3]))accepted++
+ assert.equal(accepted,77)
+ for(const op of ['control','syncPing','signal','choir','linkStats','voiceCodec','watch','chat','join','voiceCodec','control','syncPing'])assert(allow(op))
+ assert(!allow('chat'))
+ now+=12;assert(allow('control'));assert(!allow('control'))
+ now+=3000;assert.equal(Array.from({length:150},()=>allow('chat')).filter(Boolean).length,89)
+ assert(!allow('opus'))
+ // 50 fps plus controls, delivered in 300 ms clumps, then a 1 s stall.
+ now+=1600
+ for(const count of [15,15,15,50,15,15,15,15]){
+  now+=20*count
+  for(let i=0;i<count;i++)assert(allow('opus'))
+  assert(allow('syncPing'));assert(allow('control'))
+ }
+ console.log('Input rate, reserved room controls, refill and isolated 1 s audio burst OK')
+}
+ingress()
 async function trial(){
  const server=http.createServer(),io=new Server(server)
  server.listen(0,'127.0.0.1')
@@ -36,6 +59,20 @@ async function trial(){
    return received.length
   }
   const prior=await burst(true),now=await burst(false)
+  let time=0,old=0,oldControl=0,newControl=0,voice=0
+  const accept=incomingEvents(()=>time)
+  peer.use(([event],next)=>{
+   if(++old<90&&event==='control')oldControl++
+   if(accept(event))next()
+  })
+  peer.on('opus',()=>voice++)
+  peer.on('control',()=>{newControl++;peer.emit('accepted',voice)})
+  const ack=once(c,'accepted')
+  for(let i=0;i<100;i++)c.emit('opus',Buffer.alloc(160))
+  c.emit('control')
+  assert.deepEqual(await ack,[77])
+  assert.equal(oldControl,0);assert.equal(newControl,1)
+  console.log('Control after 100 frames, fixed-window:',oldControl,'reserved:',newControl)
   console.log('Frames received in order. Per-turn volatile baseline:',prior,'bounded relay:',now,'of 36')
   const sink={connected:true,conn:{readyState:'open',transport:{name:'websocket',writable:false,socket:{bufferedAmount:0}},writeBuffer:[]},emit(){this.conn.writeBuffer.push('header','binary')}}
   for(let i=0;i<100;i++)assert.equal(forwardVoice(sink,'opus'),i<40)

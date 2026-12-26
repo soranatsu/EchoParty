@@ -83,5 +83,38 @@ function idle(){
  tick(2);assert(!api.connected);assert.equal(lost,3)
  tick(1000);socket.onopen();socket.reply(hello);assert(api.connected)
  console.log('Active room: delayed reply, concurrent voice traffic, 8300 ms silent failure, resumed original seat OK')
+ // The connection survives a Wi-Fi switch syntactically but its route is gone.
+ // A quick switch used to skip the liveness check until the next regular ping.
+ const before=pings
+ events.offline();tick(80);events.online()
+ assert.equal(pings,before+1)
+ tick(1800);socket.reply('ep:pong');tick(1500);assert(api.connected)
+ const retained=socket
+ events.offline();tick(90);events.online()
+ tick(2999);assert(api.connected)
+ tick(2);assert.equal(api.recovery.state,'retry')
+ tick(800);assert.notEqual(socket,retained)
+ const broken=socket
+ context.navigator.onLine=false
+ events.offline()
+ tick(1000);assert.equal(broken.readyState,3)
+ context.navigator.onLine=true;events.online()
+ assert.notEqual(socket,broken)
+ const next=socket;events.online();events.pageshow({persisted:true})
+ assert.equal(socket,next)
+ socket.onopen();socket.reply(hello);tick(9000)
+ assert(api.connected);assert.equal(socket,next)
+ console.log('Wi-Fi switch: working socket kept, blackhole detected in 3000 ms, offline handshake discarded, one replacement')
+ // A TCP handshake with no response should not cost the entire application
+ // acknowledgement deadline. Open sockets still get the full reply interval.
+ socket.onclose({code:1006});tick(700)
+ const pending=socket
+ pending.readyState=0
+ tick(4300);assert.equal(socket,pending)
+ tick(2000);assert.notEqual(socket,pending)
+ const later=socket
+ later.onopen();tick(6400);later.reply(hello);assert(api.connected)
+ assert.equal(socket,later)
+ console.log('First stalled dial retried; successful socket allowed a delayed valid reply')
 }
 lookup().then(idle).catch(e=>{console.error(e.message);process.exitCode=1})

@@ -1,4 +1,4 @@
-const {forwardVoice}=require('./relay-flow')
+const {forwardVoice,incomingEvents}=require('./relay-flow')
 const express=require('express'),fs=require('fs'),crypto=require('crypto'),os=require('os'),app=express(),{DatabaseSync}=require('node:sqlite')
 process.chdir(__dirname)
 const dataDir=process.env.ECHO_DATA||'data',audioDir=require('node:path').join(dataDir,'media-v2')
@@ -257,9 +257,10 @@ function advance(a,report){
 }
 const watchRoom=require('./watch-room')({app,io,rooms,user,remote,members,key,cut,sync,position})
 io.on('connection',s=>{
- let name=user(s.request),a,budget=0,stamp=0
+ const name=user(s.request),allowed=incomingEvents()
+ let a
  if(!name)return s.disconnect()
- s.use(([event],next)=>{if(Date.now()-stamp>=1000){stamp=Date.now();budget=0}if(++budget<90&&user(s.request)===name)next()})
+ s.use(([event],next)=>{if(allowed(event)&&user(s.request)===name)next()})
  watchRoom(s,name,()=>a)
  s.on('voiceCodec',ok=>{
   if(s.data.opus===(ok===true))return
