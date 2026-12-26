@@ -8,7 +8,7 @@
   let t=0,j=0
   const until=marks[0]?.start??end
   function add(start,stop,num,den,points,accents=[]){
-   if(stop-start>.0001)list.push({start,stop,num,den,points,accents})
+   if(stop-start>.0001)list.push({start,stop,num,den,points,accents,following:stop<end-.0001})
   }
   if(beats.length>1&&beats[0]>.04&&until>0){
    add(0,Math.min(until,beats[0]),1,4,[0,beats[0]])
@@ -81,44 +81,93 @@
   while(i+2<bar.points.length&&bar.points[i+1]<=time)i++
   return Math.round((i+(time-bar.points[i])/(bar.points[i+1]-bar.points[i]))*16/bar.den)
  }
- function groupNotes(rows,bar,filter,tab){
-  const unit=16/bar.den,count=unit*bar.num,slots=new Map()
-  const tick=time=>quantize(time,bar)
+ // Rows keep their identity across cells. A new attack only replaces a note
+ // on the same string (or pitch); overlapping tones sustain independently.
+ const dotted=len=>len===3||len===6||len===12
+ const plain=len=>dotted(len)?len*2/3:len
+ // A single string cannot sound two frets at once. Trim overlapping tails
+ // across measure boundaries without mutating the editable analysis.
+ function damp(rows,tab){
+  const tones=new Map(),out=[]
+  for(const r of rows){
+   const id=tab?r[3]:r[2],idx=tones.get(id)
+   if(idx!==undefined){
+    const previous=out[idx],len=r[0]-previous[0]
+    if(len===0){out[idx]=r;continue}
+    if(len>0&&len<previous[1]){out[idx]=previous.slice();out[idx][1]=len}
+   }
+   tones.set(id,out.length);out.push(r)
+  }
+  return out
+ }
+ function groupNotes(rows,bar,filter,tab,drum=false){
+  const unit=16/bar.den,count=unit*bar.num
+  const grid=Array.from({length:count},()=>new Map())
+  const pulse=bar.den===8&&bar.num%3===0?6:Math.min(4,count)
+  const boundaries=bar.accents?.length>1?[...bar.accents.map(v=>v*unit),count]:null
   for(const r of rows){
    if(r[0]>=bar.stop)break
-   if(r[0]+r[1]<=bar.start||!filter(r))continue
-   const start=Math.max(0,Math.min(count-1,tick(r[0]))),stop=Math.max(start+1,Math.min(count,tick(r[0]+r[1])))
-   if(!slots.has(start))slots.set(start,{notes:new Map(),end:stop})
-   const g=slots.get(start)
-   g.end=Math.max(g.end,stop)
-   g.notes.set(tab?r[3]:r[2],r)
+   if(r[0]+r[1]<=bar.start+.000001||drum&&r[0]<bar.start||!filter(r))continue
+   const start=Math.max(0,Math.min(count-1,quantize(r[0],bar)))
+   const stop=Math.max(start+1,Math.min(count,quantize(r[0]+r[1],bar)))
+   const id=tab?r[3]:r[2]
+   if(drum){grid[start].set(id,r);continue}
+   // A retrigger damps the previous tone, including a tail from another bar.
+   for(let i=start;i<count&&(i<stop||grid[i].has(id));i++){
+    if(i<stop)grid[i].set(id,r)
+    else grid[i].delete(id)
+   }
   }
   const events=[]
   for(let i=0;i<count;){
-   const g=slots.get(i)
+   const here=grid[i]
+   const chord=[...here.values()].sort((a,b)=>a[2]-b[2])
    let end=i+1
-   while(end<(g?.end??count)&&!slots.has(end))end++
-   const chord=g?[...g.notes.values()].sort((a,b)=>a[2]-b[2]):[]
-   let tie=false
+   if(drum&&chord.length){
+    // A drum transient is shorter than its rhythmic figure. Notate to the
+    // next onset or pulse, without inventing tied or duplicate drum hits.
+    const edge=boundaries?.find(v=>v>i)??Math.min(count,i+pulse-i%pulse)
+    while(end<edge&&!grid[end].size)end++
+   }else{
+    while(end<count&&grid[end].size===here.size&&chord.every(r=>grid[end].get(tab?r[3]:r[2])===r))end++
+   }
    while(i<end){
-    const len=[16,8,4,2,1].find(k=>k<=end-i&&i%k===0)
-    events.push({i,chord,len,tie});tie=!!chord.length;i+=len
+    const len=[16,12,8,6,4,3,2,1].find(k=>k<=end-i&&
+     (dotted(k)?(i%k===0&&pulse%k===0||k===end-i&&i%(plain(k)*2)===0):i%k===0))
+    events.push({i,chord,len})
+    i+=len
+    if(drum&&chord.length)break
+   }
+  }
+  for(const [i,event] of events.entries()){
+   const prev=events[i-1],next=events[i+1]
+   event.from=[];event.to=[]
+   if(!drum)for(const [j,r] of event.chord.entries()){
+    const k=prev?.chord.indexOf(r)
+    if(k>=0)event.from.push([k,j])
+    if(!prev&&r[0]<bar.start)event.from.push([-1,j])
+    if(!next&&r[0]+r[1]>bar.stop+.000001&&bar.following)event.to.push(j)
    }
   }
   return events
  }
+ function rowHeight(part,key,changes){
+  const pair=part.clef==='grand'||['guitar','left','right','bass'].includes(key)
+  return (changes?.length?24:0)+(pair?(part.strings===7?325:302):176)
+ }
  function render(host,bar,rows,part,key,width,number,changes){
   const tab=['guitar','left','right','bass'].includes(key),drum=key==='drums'
+  if(!drum)rows=damp(rows,tab)
   const pair=part.clef==='grand'||tab
   const top=part.clef==='grand'?'treble':part.clef
   const symbols=harmonies(changes,bar,part.shift)
   const pad=changes?.length?24:0
   const y=30+pad,second=(tab?137:151)+pad
-  const data=groupNotes(rows,bar,r=>!pair||tab||r[2]>=60,tab)
+  const data=groupNotes(rows,bar,r=>!pair||tab||r[2]>=60,tab,drum)
   const lower=!tab&&pair?groupNotes(rows,bar,r=>r[2]<60,false):[]
   const w=Math.max(width,172+Math.max(data.length,lower.length)*39)
   const renderer=new F.Renderer(host,F.Renderer.Backends.SVG)
-  renderer.resize(w,pad+(pair?(part.strings===7?325:302):176))
+  renderer.resize(w,rowHeight(part,key,changes))
   const ctx=renderer.getContext()
   const x=28,span=w-48
   const upper=new F.Stave(x,y,span).addClef(top,'default',tab?'8vb':undefined).addTimeSignature(bar.num+'/'+bar.den).setMeasure(number)
@@ -132,7 +181,7 @@
   function add(events,stave,clef,isTab){
    const notes=[]
    for(const ev of events){
-    const duration=String(16/ev.len),chord=ev.chord
+    const duration=String(16/plain(ev.len))+(dotted(ev.len)?'d':''),chord=ev.chord
     let note
     if(isTab){
      note=chord.length?new F.TabNote({positions:chord.map(r=>({str:r[3]+1,fret:r[4]})),duration}):new F.GhostNote({duration})
@@ -140,10 +189,12 @@
     }else{
      const keys=chord.map(r=>drum?(r[2]===42?'g/5/x2':r[2]===38?'c/5':'f/4'):pitch(r[2]+part.shift))
      note=new F.StaveNote({keys:keys.length?keys:[clef==='bass'?'d/3':'b/4'],duration:duration+(keys.length?'':'r'),clef,auto_stem:true})
-     if(ev.tie&&notes.length&&!drum){
-      const indices=keys.map((_,i)=>i)
-      ties.push(new F.StaveTie({first_note:notes.at(-1),last_note:note,first_indices:indices,last_indices:indices}))
+     if(dotted(ev.len))F.Dot.buildAndAttach([note],{all:true})
+     if(ev.from.length){
+      const last=ev.from.map(pair=>pair[1])
+      ties.push(new F.StaveTie({first_note:notes.at(-1)||null,last_note:note,first_indices:notes.length?ev.from.map(pair=>pair[0]):last,last_indices:last}))
      }
+     if(ev.to.length)ties.push(new F.StaveTie({first_note:note,last_note:null,first_indices:ev.to,last_indices:ev.to}))
     }
     notes.push(note);marks.push([ev.i,note])
    }
@@ -174,6 +225,7 @@
 
  function xml(bars,rows,part,key,tune,changes){
   const grand=part.clef==='grand',drums=key==='drums'
+  if(!drums)rows=damp(rows,!!tune)
   const names={36:'Bass Drum',38:'Snare',42:'Closed Hi-Hat'}
   const val=n=>{
    const [letter,octave]=pitch(n).split('/')
@@ -209,10 +261,11 @@
    for(const symbol of harmonies(changes,bar,part.shift))out+=chordXml(symbol)
    for(let staff=1;staff<=(grand||tune?2:1);staff++){
     if(staff===2)out+='<backup><duration>'+num*16/den+'</duration></backup>'
-    const events=groupNotes(chunk,bar,r=>!grand||((r[2]>=60)===(staff===1)),!!tune)
+    const events=groupNotes(chunk,bar,r=>!grand||((r[2]>=60)===(staff===1)),!!tune,drums)
     for(const [i,e] of events.entries()){
-     const repeat=!!events[i+1]?.tie&&!drums,prev=e.tie&&!drums
      for(const [j,row] of (e.chord.length?e.chord:[null]).entries()){
+      const prev=e.from.some(pair=>pair[1]===j)&&(e.i>0||index>0)
+      const repeat=events[i+1]?.from.some(pair=>pair[0]===j)||index+1<bars.length&&e.to.includes(j)
       const n=row?.[2]
       out+='<note>'+(j?'<chord/>':'')
       if(!row)out+='<rest/>'
@@ -222,7 +275,7 @@
       if(prev)out+='<tie type="stop"/>'
       if(repeat)out+='<tie type="start"/>'
       if(drums&&row)out+='<instrument id="P1-I'+n+'"/>'
-      out+='<voice>'+staff+'</voice><type>'+({1:'16th',2:'eighth',4:'quarter',8:'half',16:'whole'})[e.len]+'</type>'
+      out+='<voice>'+staff+'</voice><type>'+({1:'16th',2:'eighth',4:'quarter',8:'half',16:'whole'})[plain(e.len)]+'</type>'+(dotted(e.len)?'<dot/>':'')
       if(drums&&n===42)out+='<notehead>x</notehead>'
       if(grand||tune)out+='<staff>'+staff+'</staff>'
       if(prev||repeat||(tune&&row)){
@@ -238,5 +291,20 @@
   }
   return out+'</part></score-partwise>'
  }
- window.EchoNotation={render,measures,xml}
+ // Combine generated parts at the score-partwise level, with one global
+ // tempo track, one set of chord changes and distinct percussion IDs.
+ function ensemble(bars,parts,changes){
+  if(!bars.length||!parts.length)throw Error('No scored parts')
+  const headers=[],voices=[]
+  for(const [i,{rows,profile,key,tune}] of parts.entries()){
+   const id='P'+(i+1)
+   const one=xml(bars,rows,profile,key,tune,i?null:changes).replaceAll('id="P1','id="'+id)
+   headers.push(one.slice(one.indexOf('<score-part id='),one.indexOf('</part-list>')))
+   let part=one.slice(one.indexOf('<part id='),one.indexOf('</score-partwise>'))
+   if(i)part=part.replace(/<direction>.*?<\/direction>/g,'')
+   voices.push(part)
+  }
+  return '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list>'+headers.join('')+'</part-list>'+voices.join('')+'</score-partwise>'
+ }
+ window.EchoNotation={render,rowHeight,measures,xml,ensemble}
 })()

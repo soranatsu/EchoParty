@@ -1,3 +1,29 @@
+// A second seek can be issued before the first one comes back over the relay.
+// Only the local slider previews a request. Media, peers and scoring keep the room clock.
+const seekPreview=(()=>{
+ let pending=[],timer
+ function clear(){
+  pending=[];clearTimeout(timer)
+  document.getElementById('seek')?.removeAttribute('aria-busy')
+ }
+ function begin(value){
+  pending.push(value)
+  if(pending.length>48)pending.shift()
+  document.getElementById('seek')?.setAttribute('aria-busy','true')
+  const rtt=roomTime.rtt()||0
+  clearTimeout(timer);timer=setTimeout(clear,Math.min(6000,Math.max(2400,2*rtt+800)))
+  return value
+ }
+ function confirm(offset){
+  if(!pending.length)return
+  // A change from another controller supersedes unmatched local requests.
+  const index=pending.findIndex(x=>Math.abs(x-offset)<.025)
+  if(index<0||index===pending.length-1)clear()
+  else pending.splice(0,index+1)
+ }
+ return {begin,clear,confirm,get target(){return pending.at(-1)}}
+})()
+
 // Two retained views, one room socket, clock and set of peer connections per tab.
 // Only the foreground view owns playback and capture. A selected File stays in its view.
 const hall=(()=>{
@@ -127,7 +153,7 @@ const hall=(()=>{
   bindNumber()
   let restore=false,silence
   shared.socket.on('disconnect',reason=>{
-   clearTimeout(silence)
+   seekPreview.clear();clearTimeout(silence)
    restore=reason!=='io server disconnect'&&active()
    if(restore)silence=setTimeout(()=>{
     if(restore&&active()){restore=false;mode==='ktv'?stopMic():stopTalk()}
@@ -150,6 +176,7 @@ const hall=(()=>{
     if(resume)$('messages').scrollTop=$('messages').scrollHeight
    },
    pause(){
+    seekPreview.clear()
     if(dialog.open)dialog.close()
     if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
     document.querySelector('.theater')?.classList.remove('theater')

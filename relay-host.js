@@ -70,7 +70,7 @@ module.exports=async function open(b,port,closed){
  function end(id){
   const c=channels.get(id)
   if(!c)return
-  channels.delete(id);c.req?.destroy();c.res?.destroy();c.socket?.terminate()
+  channels.delete(id);c.flow?.cancel();c.req?.destroy();c.res?.destroy();c.socket?.terminate()
  }
  function stop(){
   stopped=true;unlist()
@@ -87,6 +87,7 @@ module.exports=async function open(b,port,closed){
   return new Promise(resolve=>{
    let online=false,alive=true,pingAt=0,watchdog
    const socket=ws=new WS('wss://'+host+'/host/'+b.secret,{headers:{Authorization:'Bearer '+key},agent,perMessageDeflate:false,handshakeTimeout:deadline?8500:16500,maxPayload:8*1024*1024})
+   const media=require('./relay-flow')(socket)
    const send=data=>{if(socket.readyState===WS.OPEN)socket.send(data)}
    const json=obj=>send(JSON.stringify(obj))
    function binary(id,chunk){
@@ -116,6 +117,7 @@ module.exports=async function open(b,port,closed){
    })
    socket.on('error',e=>debug('network',e.code||e.message.replace(/[\w.-]+\.workers\.dev|[a-z0-9]{22,}/gi,'[redacted]')))
    socket.on('close',()=>{
+    media.close()
     clearTimeout(watchdog)
     if(socket!==ws)return resolve(false)
     clearInterval(heartbeat);unlist()
@@ -141,38 +143,41 @@ module.exports=async function open(b,port,closed){
      const c=channels.get(id)
      if(c){
       if(op==='finish')c.req?.end()
-      if(op==='pause')c.res?.pause()
-      if(op==='resume')c.res?.resume()
+      if(op==='pause')c.flow?.pause()
+      if(op==='resume')c.flow?.resume()
       if(op==='text'&&c.socket?.readyState===WS.OPEN)c.socket.send(m.data)
       if(op==='end')end(id)
       return
      }
      if(!['http','ws'].includes(op)||!/^\/(?!\/)/.test(m.path)||channels.size>=96)return
-     const finish=()=>{if(channels.has(id)){json({id,op:'end'});end(id)}}
+     // A reconnected Worker can reuse an old channel number.
+     const channel={}
+     const active=()=>socket===ws&&!stopped&&channels.get(id)===channel
+     const finish=()=>{if(active()){json({id,op:'end'});end(id)}}
      const headers={host,'x-forwarded-proto':'https'}
      for(const name of ['cookie','content-type','content-length','range','origin','accept'])if(m.headers?.[name])headers[name]=m.headers[name]
      if(op==='ws'){
       if(!m.path.startsWith('/socket.io/'))return
       const peer=new WS('ws://127.0.0.1:'+port+m.path,{headers:{host,origin:url,cookie:headers.cookie||''},perMessageDeflate:false,handshakeTimeout:6000})
-      channels.set(id,{socket:peer})
-      peer.on('message',(buf,bin)=>bin?binary(id,buf):json({id,op:'text',data:buf.toString()}))
+      channel.socket=peer;channels.set(id,channel)
+      peer.on('message',(buf,bin)=>{if(active())bin?binary(id,buf):json({id,op:'text',data:buf.toString()})})
       peer.on('error',finish);peer.on('close',finish)
       return
      }
      const route=m.path==='/probe/'+b.secret?'/health/'+b.check:m.path
      const req=http.request({hostname:'127.0.0.1',port,path:route,method:m.method,headers,timeout:85000},res=>{
-      if(!channels.has(id)){res.destroy();return}
-      channels.get(id).res=res
+      if(!active()){res.destroy();return}
+      channel.res=res
       const values=[]
       for(const name of ['content-type','content-range','accept-ranges','set-cookie','x-frame-options','x-content-type-options','cross-origin-resource-policy']){
        const v=res.headers[name]
        if(v)for(const item of [].concat(v))values.push([name,item])
       }
       json({id,op:'reply',headers:values,status:res.statusCode})
-      res.on('data',buf=>binary(id,buf))
+      channel.flow=media.attach(id,res)
       res.on('error',finish);res.on('end',finish);res.on('close',finish)
      })
-     channels.set(id,{req})
+     channel.req=req;channels.set(id,channel)
      req.on('error',finish);req.on('timeout',finish)
     }catch{socket.terminate()}
    })

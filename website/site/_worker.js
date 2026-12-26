@@ -28,7 +28,14 @@ export default {
    if(live?.status===409)return req.method==='POST'?live:env.BRIDGE.fetch(new Request(url,req))
    if(live?.ok)return req.method==='POST'?new Response('online',{headers:{'X-Echo-Route':'bridge','Cache-Control':'no-store'}}):env.BRIDGE.fetch(new Request(url,req))
    const legacy=await env.WEB.fetch(new Request(url,req)).catch(()=>new Response(null,{status:503}))
-   if(legacy.status===404&&(!live||live.status!==404))return new Response(null,{status:live?.status===429?429:503})
+   // For a typed number, resolve both room types inside the same request.
+   // Existing browser rooms and reserved reconnect slots always win. Do not
+   // send cookies, account headers or room state to the desktop directory.
+   const state=legacy.status===404&&(!live||live.status!==404)?(live?.status===429?429:503):legacy.status
+   if(req.method==='POST'&&req.headers.get('x-echo')==='join'&&[404,410,429,503].includes(state)){
+    return lookupDesktop(env.ROOM_ORIGIN,url.pathname.slice(1),state)
+   }
+   if(state!==legacy.status)return new Response(null,{status:state})
    return legacy
   }
   if(['/','/web-hall-watch','/web-hall-ktv'].includes(u.pathname)){
@@ -69,6 +76,21 @@ export default {
 
 // Send only a negotiated view ID and the ephemeral guest name across the
 // desktop uplink. Preserve relay authentication, frame policy and both cookies.
+async function lookupDesktop(base,code,webStatus){
+ const upstream=new URL(base)
+ const headers={'X-Echo-Route':'desktop','Cache-Control':'no-store','Content-Type':'application/json'}
+ if(!/^https:\/\/echoparty-room-v1\.[a-z0-9-]+\.workers\.dev$/.test(upstream.origin)||!(/^[1-9]\d{5}$/.test(code)))return new Response(null,{headers,status:503})
+ try{
+  const res=await fetch(new URL('/lookup',upstream),{method:'POST',headers:{origin:upstream.origin,'x-echo':'join'},body:code,redirect:'error',signal:AbortSignal.timeout(4500)})
+  if(res.ok){
+   const {go}=await res.json()
+   if(typeof go==='string'&&/^[a-f0-9]{48}$/.test(go))return new Response(JSON.stringify({go}),{headers})
+   return new Response(null,{headers,status:502})
+  }
+  const status=res.status===429||webStatus===429?429:[404,410].includes(res.status)?webStatus:503
+  return new Response(null,{status,headers})
+ }catch{return new Response(null,{status:503,headers})}
+}
 async function desktopView(request,path,env,upstream,site=request.url){
  const entry=/^\/enter\/[0-9a-f]{48}$/.test(path)
  if(request.method!=='GET'||request.headers.has('range')||request.headers.has('upgrade')||
@@ -247,7 +269,7 @@ async function webApi(u,env,req){
  return json({},{status:404})
 }
 // BEGIN PUBLIC CAPTIONS
-const guestTypes={"ktv":"application/vnd.echoparty.view1-6010d64aeea2d3c2aa3897b3ccd797d2551fae844ffc72d25bf34851abf06737+json","watch":"application/vnd.echoparty.view1-f03b95dc58af66299735ddce3fd879e1bbe6791606bbda6a47a10cd8fcef1984+json"}
+const guestTypes={"ktv":"application/vnd.echoparty.view1-bc24d3f1923adefba5b3b58d9bdf5c5fa7ecc86f0c54d331f0a2809bf7be7348+json","watch":"application/vnd.echoparty.view1-aca4dc05e8e21f270134a418ab3bac1775824864e9dad2da97aabffd6ec1999e+json"}
 function renderGuest(html,mode,guest){
  let boot=''
  if(guest){

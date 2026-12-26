@@ -13,7 +13,14 @@ const webRoom=(()=>{
   if(fn){
    const join=op==='join'?++joinRevision:0
    const stale=()=>join&&(join!==joinRevision||!connected)
-   const timer=setTimeout(()=>{acks.delete(k);if(!stale())fn(ms?Error('timeout'):false)},ms||9000)
+   const timed=ms&&(op==='bridgePing'||op==='syncPing')?ws:null
+   const timer=setTimeout(()=>{
+    acks.delete(k)
+    // A late room reply alone is not a disconnect. Test the WebSocket only
+    // if the same connection has also received no other traffic in that time.
+    if(timed&&timed===ws&&Date.now()-lastPacket>=Math.max(3000,ms-10))probe(4500)
+    if(!stale())fn(ms?Error('timeout'):false)
+   },ms||9000)
    acks.set(k,(...v)=>{clearTimeout(timer);if(stale())return;if(ms)fn(null,...v);else fn(...v)})
   }
   if(dispatch)return dispatch(op,k,args)
@@ -41,7 +48,7 @@ const webRoom=(()=>{
   }
  }
  function clearLink(){
-  clearTimeout(retryTimer);clearTimeout(checkTimer);clearTimeout(deadTimer)
+  clearTimeout(retryTimer);clearTimeout(checkTimer);clearTimeout(deadTimer);deadTimer=null
   if(trying){trying.onclose=trying.onopen=trying.onmessage=null;trying.close();trying=null}
  }
  function muteLink(){
@@ -61,24 +68,30 @@ const webRoom=(()=>{
   if(userName){connected=false;fire('disconnect','io server disconnect')}
   notice(reason===4003?'房间已满':reason===4004?'房间已关闭，请房主重新邀请':reason===4005||reason===4006?'原席位已失效，请重新加入':'连接中断，请检查网络后重试',true)
  }
- function heartbeat(){
+ function probe(timeout=7500){
+  if(!ticket||abandon||!ws||deadTimer)return
+  const socket=ws
+  if(socket.readyState!==1)return lost(socket,1006)
+  try{socket.send('ep:ping')}catch{return lost(socket,1006)}
+  deadTimer=setTimeout(()=>{if(socket===ws)lost(socket,1006)},timeout)
+ }
+ function heartbeat(wait=16000){
   clearTimeout(checkTimer)
   if(!ws||!ticket||abandon)return
   checkTimer=setTimeout(()=>{
-   if(!ws||ws.readyState!==1)return
-   if(Date.now()-lastPacket<11000)return heartbeat()
-   const socket=ws
-   socket.send('ep:ping')
-   clearTimeout(deadTimer)
-   deadTimer=setTimeout(()=>{if(socket===ws)lost(socket,1006)},7500)
-  },16000)
+   const idle=Date.now()-lastPacket
+   // A burst of traffic right before the timer must not buy another full
+   // idle interval. Idle auto-pongs do not wake the room service.
+   if(idle>=15990){probe();heartbeat()}
+   else heartbeat(Math.min(16000,16000-idle))
+  },wait)
  }
  function bindSocket(socket){
   ws=socket;trying=null;lastPacket=Date.now()
   socket.onclose=e=>lost(socket,e.code)
   socket.onmessage=e=>{
    if(ws!==socket)return
-   lastPacket=Date.now();clearTimeout(deadTimer)
+   lastPacket=Date.now();clearTimeout(deadTimer);deadTimer=null
    if(e.data==='ep:pong')return
    try{
     const msg=JSON.parse(e.data)
@@ -98,7 +111,7 @@ const webRoom=(()=>{
  function lost(socket,reason){
   if(ws!==socket||abandon)return
   ws=null;socket.onclose=null;socket.close(4101,'Interrupted')
-  clearTimeout(deadTimer);clearTimeout(checkTimer)
+  clearTimeout(deadTimer);deadTimer=null;clearTimeout(checkTimer)
   if(!ticket||[4003,4004,4005,4006,1008].includes(reason))return endRoom(reason)
   restoreUntil=waiting||Date.now()+62000;waiting=0;attempt=0
   status('retry');muteLink();retry()
@@ -141,15 +154,13 @@ const webRoom=(()=>{
    else {connected=true;fire('connect')}
   }
  }
- addEventListener('online',resume)
- document.addEventListener('visibilitychange',()=>{
-  if(document.hidden)return
-  if(restoreUntil)resume()
-  if(ticket&&ws?.readyState===1&&Date.now()-lastPacket>12000){
-   const socket=ws;socket.send('ep:ping');clearTimeout(deadTimer)
-   deadTimer=setTimeout(()=>{if(ws===socket)lost(socket,1006)},7500)
-  }
- })
+ function wake(){
+  if(restoreUntil)return resume()
+  if(Date.now()-lastPacket>=1500)probe()
+ }
+ addEventListener('online',wake)
+ addEventListener('pageshow',e=>{if(e.persisted)wake()})
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()})
  addEventListener('pagehide',e=>{
   if(e.persisted)return
   abandon=true;clearLink()
@@ -268,11 +279,12 @@ function webButtons(){
    control.signal.addEventListener('abort',cancel)
    const timer=setTimeout(cancel,7000)
    try{
-    const r=await webFetch(path,{method:'POST',signal:task.signal,...(desktop?{headers:{'x-echo':'join'},body:n}:{})})
-    if(!r.ok)return {status:r.status}
-    if(!desktop)return {url:'/?room='+n+(r.headers.get('X-Echo-Route')==='bridge'?'&via=bridge':'')}
+    const r=await webFetch(path,{method:'POST',headers:{'x-echo':'join'},signal:task.signal,...(desktop?{body:n}:{})})
+    const route=r.headers.get('X-Echo-Route')
+    if(!r.ok)return {status:r.status,resolved:route==='desktop'}
+    if(!desktop&&route!=='desktop')return {url:'/?room='+n+(route==='bridge'?'&via=bridge':'')}
     const {go}=await r.json()
-    return /^[a-f0-9]{48}$/.test(go)?{url:'/enter/'+go}:{status:502}
+    return typeof go==='string'&&/^[a-f0-9]{48}$/.test(go)?{url:'/enter/'+go}:{status:502,resolved:true}
    }catch{return {status:503}}
    finally{clearTimeout(timer);control.signal.removeEventListener('abort',cancel)}
   }
@@ -286,7 +298,7 @@ function webButtons(){
   if(!valid())return
   if(web.url)return top.location.replace(web.url)
   if(web.status===409){note.textContent='房主正在重新连接，请稍后重试';retry.hidden=false;return}
-  const desk=await check('/lookup',true)
+  const desk=web.resolved?web:await check('/lookup',true)
   if(!valid())return
   if(desk.url)return top.location.replace(desk.url)
   const codes=[web.status,desk.status]

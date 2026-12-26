@@ -83,11 +83,47 @@ def test_restrike(folder):
     print('sustain vs confirmed new attack',counts)
     return counts
 
+def test_partials(folder):
+    # Independent isolated notes with a strong third partial. No score or
+    # melody is used. Verify that the lower octave is not hallucinated.
+    gate=np.clip((.41-abs(t-.5))*32,0,1)
+    examples=[]
+    for n in (42,54,66,78):
+        ph=t*2*np.pi*440*2**((n+.12-69)/12)
+        raw=.12*gate*(np.sin(ph)+.39*np.sin(2*ph)+.31*np.sin(3*ph))
+        grid=poly.frames(raw,SR)
+        assert all(row==[n] for row in grid[10:28]),(n,grid[10:28])
+        examples.append(raw)
+    signal=np.concatenate(examples)
+    for k in ('guitar','bass','piano','other'):
+        sf.write(folder/(k+'.wav'),signal if k=='guitar' else signal*0.,SR)
+    assert not poly.harmony(folder,{'bpm':120})
+    print('No phantom low octave or chord on single-note controls')
+
+def test_tempo():
+    # 24 pulses at one speed and a sustained tempo change. The entire
+    # waveform also supports a spurious shared subharmonic at 72 BPM.
+    for before,after in [(144,108),(126,158),(94,118),(72,72),(184,184)]:
+        env=np.zeros(2600)
+        change=.25+24*60/before
+        for start,stop,speed in [(.25,change-.01,before),(change,26,after)]:
+            for k,at in enumerate(np.arange(start,stop,30/speed)):
+                i=round(at*100)
+                if i+3<len(env):env[i:i+3]=np.array([.4,1.,.5])*(1.8 if not k%8 else .6 if k%2 else 1.)
+        path,ticks=poly.local_tempo(env,72 if before==144 else after,.25)
+        assert all(a<b for a,b in zip(ticks,ticks[1:]))
+        assert abs(path[1][1]-before)<1 and abs(path[-2][1]-after)<1,path
+        assert all(min(abs(x[1]-speed) for speed in (before,after))<2 for x in path),path
+    print('Local tempo changes and fixed-rate controls OK')
+
 if __name__=='__main__':
     with TemporaryDirectory() as tmp:
         folder=Path(tmp)
         miss=test_chords(folder)
         fret=test_finger()
         repeats=test_restrike(folder)
+        if len(sys.argv)==1:
+            test_partials(folder)
+            test_tempo()
     if len(sys.argv)==1:
         assert miss==0 and fret<=5 and repeats==[1,2]

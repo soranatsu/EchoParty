@@ -134,3 +134,105 @@ dialog[data-practice] #body .bandAction:hover{background:#a2ffeb}
 #bandLibrary strong{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #bandLibrary .grow{min-width:0}
 #bandLibrary>div:empty{display:none}
+
+#bandLab #bandSteps:not([hidden]){display:grid;grid-template-columns:repeat(4,1fr);max-width:500px;margin:16px auto 7px;gap:4px;color:#928fae;font-size:14px}
+#bandLab #bandSteps span{display:flex;align-items:center;justify-content:center;gap:6px}
+#bandLab #bandSteps span:before{content:"";width:8px;height:8px;border:1px solid currentColor;border-radius:50%}
+#bandLab #bandSteps .active{color:#fff;font-weight:700}
+#bandLab #bandSteps .active:before{background:#71f1d8;border-color:#71f1d8;box-shadow:0 0 10px #71f1d888}
+#bandLab #bandSteps .done{color:#78ebd6}
+#bandLab #bandSteps .done:before{border:solid currentColor;border-width:0 2px 2px 0;width:5px;height:9px;border-radius:0;transform:rotate(45deg) translate(-1px,-1px)}
+#bandLab progress{width:min(90%,490px);height:10px}
+#bandLab #bandRetry{background:#74ecd6;color:#112a28}
+#bandLab #bandIntro:has(#bandSteps:not([hidden])) .bandArt{display:none}
+#bandLab #bandIntro:has(#bandSteps:not([hidden])){padding-block:30px}
+#bandLab #bandIntro:has(#bandSteps:not([hidden])) h3{margin-top:0}
+#bandLab #bandIntro:has(#bandSteps:not([hidden])) h3+p{display:none}
+
+#bandLab.dropReady{outline:3px solid #76ebd4;outline-offset:-6px;background:#18313b}
+#bandLab #bandAlternatives:not([hidden]){display:grid;max-width:650px;margin:12px auto;gap:6px}
+#bandLab #bandAlternatives button{text-align:left;line-height:1.55;white-space:normal;overflow-wrap:anywhere}
+#bandLab #bandAlternatives button:hover{background:#1c4a48;color:#98f7e7}
+
+#bandLab #bandInk>div.now{background:#eaf3ff;box-shadow:inset 0 3px #407dda}
+#bandLab #bandInk>div{border-bottom:1px solid #dbe1e9}
+#bandLab #bandPageNo{font-size:15px;min-width:7.8em;text-align:center}
+#bandLab #bandPrev,#bandLab #bandNext{font:600 22px/18px Arial;min-width:34px}
+#bandLab #bandTime,#bandLab #bandCount{font-size:14px;letter-spacing:.01em;color:#dedbf2}
+#bandLab #bandClickVolume{width:112px;vertical-align:middle}
+#bandLab #bandSeek.hasLoop{background:linear-gradient(90deg,transparent var(--a),#78edda44 var(--a) var(--b),transparent var(--b));border-radius:8px}
+#bandLab #bandClick[aria-pressed="true"],#bandLab #bandLoopBar[aria-pressed="true"]{background:#184341;color:#a3f7ea;border-color:#508f88}
+#bandLab #bandName{font-weight:650;font-size:17px}
+#bandLab #bandProjectState:empty{display:none}
+#bandLab #bandNoteHelp{font-size:13px;line-height:1.5}
+#bandLab #bandScoreXML{border:1px solid #83ced0a8;color:#9cf1e6}
+#bandLab :focus-visible{outline:2px solid #9af7da;outline-offset:2px}
+@media(max-width:890px){
+ #bandLab.reading:has(#bandMix:not([hidden])){padding:12px}
+ #bandLab #bandSeek{min-width:30%;flex:1 1 45%}
+ #bandLab #bandNoteHelp{display:none}
+ #bandLab #bandName{max-width:50%;font-size:15px}
+}
+#bandLab .bandHead>.bandProjectBar{flex:1;min-width:0;border:0;padding:0;margin:0 6px}
+#bandLab .bandHead .bandProjectBar button{min-height:32px;padding:5px 10px}
+#bandLab.reading #bandMix>#bandAll{display:inline-block;vertical-align:middle;margin-right:14px;padding:5px 8px;font-size:13px}
+#bandLab.reading #bandMix>details:not([open]){vertical-align:middle}
+#bandLab.reading #bandMix>details:not([open]) summary{color:#d3d0e6;font-size:14px}
+#bandLab.reading #bandMix>details:not([open]) summary::marker{color:#a0a2bc}
+#bandLab.reading #bandPaper{margin:4px 0 8px}
+#bandLab.reading #bandMix:has(#bandEditor[hidden]) :is(#bandUndo,#bandRedo):disabled{display:none}
+#bandLab #bandBeat{margin-inline:6px auto}
+#bandLab #bandWeak:empty{display:none}
+#bandLab .bandTransport #bandClickVolume{flex:0 1 90px}
+@media(min-width:1110px){
+ #bandLab.reading #bandScores>.bandTransport:has(#bandSheet):not(:has(#bandEditHelp:not([hidden]))){border-top:1px solid #ffffff14;padding-top:6px}
+}
+@media(max-width:1100px){
+ #bandLab.reading .bandTransport{gap:5px}
+ #bandLab.reading #bandMix :is(button,select,input:not([type=range])){padding-inline:7px}
+ #bandLab.reading #bandNoteHelp{display:none}
+ #bandLab.reading .bandHead h2{font-size:16px}
+ #bandLab #bandPageNo{font-size:13px;min-width:6.8em}
+ #bandLab #bandProjectState{font-size:12px}
+}
+@media(max-width:800px){
+ #bandLab .bandHead>.bandProjectBar{order:3;flex:1 1 100%;margin:0}
+ #bandLab #bandProjectState{flex-basis:100%}
+}
+#bandRecent:not([hidden]){display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 4px}
+#bandRecent>small{width:100%;color:#94e3d5}
+#body #bandRecent button{display:block;flex:1 1 145px;max-width:100%;min-width:0;text-align:left;padding:9px 11px;line-height:1.6;white-space:normal;background:#203835;color:#e9fff8}
+#body #bandRecent button:is(:hover,:focus-visible){background:#2d5752}
+#bandRecent button :is(strong,small){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bandRecent button small{color:#b3d7cd;font-size:12px}
+/* Music stand. Fill this app window without changing the OS window state. */
+#bandLab #bandStand{box-shadow:inset 0 0 0 1px #66e4d64d;color:#9bf9ea;background:#194244}
+#bandLab.stand:has(#bandMix:not([hidden])){
+ display:flex;flex-direction:column;box-sizing:border-box;width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;
+ margin:0;padding:8px 14px;border:0;border-radius:0;overflow:auto;background:#131320
+}
+#bandLab.stand .bandHead,#bandLab.stand #bandMix>details,#bandLab.stand #bandMix>#bandAll,
+#bandLab.stand #bandMix>small,#bandLab.stand #bandScores>.bandTransport:has(#bandSheet),
+#bandLab.stand :is(#bandVideo,#bandAnalysis,#bandCount,#bandNoteHelp,#bandTxt,#bandMidi,#bandXML,#bandScoreXML){display:none}
+#bandLab.stand :is(#bandMix,#bandScores,#bandPage){flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+#bandLab.stand #bandMix>.bandTransport:first-of-type{padding:0;position:static;background:transparent}
+#bandLab.stand .bandTransport{margin:3px 0;gap:7px}
+#bandLab.stand #bandPaper{flex:1 1 0;min-height:172px;max-height:none;margin:5px 0;scrollbar-gutter:stable;overscroll-behavior:contain}
+#bandLab.stand #bandFretInfo{background:transparent;padding:2px 0}
+#bandLab.stand #bandScores>.bandTransport:has(#bandListen){font-size:13px}
+#bandLab.stand #bandMix #bandSeek{min-width:45px;flex:1 1 100px}
+#bandLab.stand #bandError:empty{display:none}
+#bandLab.stand #bandInstrument{max-width:45vw}
+@media(max-width:720px),(max-height:540px){
+ #bandLab.stand:has(#bandMix:not([hidden])){padding:4px 6px}
+ #bandLab.stand :is(#bandDetail,#bandA,#bandB,#bandClear,#bandWeak,#bandFretInfo,#bandHarmonyLabel){display:none}
+ #bandLab.stand .bandTransport{gap:4px}
+ #bandLab.stand #bandMix :is(button,select,input:not([type=range])){padding:5px 6px;font-size:13px}
+ #bandLab.stand #bandScores>.bandTransport:has(#bandListen:not([aria-pressed=true])){display:none}
+}
+#bandLab #bandInk>div{position:relative;user-select:none}
+#bandLab #bandInk .bandMeasure{position:absolute;left:10px;top:6px;padding:0 6px;min-width:29px;height:22px;border-radius:5px;border:1px solid #d7dfe7;font:600 13px/1.1 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;color:#506076;background:#f1f4f8}
+#bandLab #bandInk .now .bandMeasure{background:#235fc0;color:#fff;border-color:transparent}
+#bandLab #bandInk .bandMeasure[aria-pressed=true]{background:#0a655e;color:#fff;border-color:transparent}
+#bandLab #bandInk .bandMeasure:hover,#bandLab #bandInk .bandMeasure:focus-visible{outline:2px solid #328af5;outline-offset:1px}
+#bandLab #bandInk>div:has(.bandMeasure[aria-pressed=true]){box-shadow:inset 0 3px #149587}

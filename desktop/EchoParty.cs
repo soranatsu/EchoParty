@@ -445,9 +445,17 @@ class PartyWindow:Form {
       await Task.Delay(200);
      }
      if(await core.ExecuteScriptAsync("Boolean($('bandInk').querySelector('svg')&&$('bandInstrument').options.length>0&&$('bandInstrument').options.length<12)")!="true")throw new Exception("标准谱验证失败");
-     await core.ExecuteScriptAsync("$('bandExit').click()");
+     core.IsMuted=true;
+     await core.ExecuteScriptAsync("$('bandStand').click();$('bandRate').value='0.75';$('bandRate').onchange();$('bandLoopBar').click();$('bandPlay').click()");
+     var soundCheck="Boolean($('bandLab').classList.contains('stand')&&$('bandInk').querySelector('.bandMeasure[aria-pressed=true]')&&$('bandSeek').dataset.clock==='audio'&&+$('bandSeek').value>0.3&&!playing)";
+     for(int retry=0;retry<55;retry++){
+      if(await core.ExecuteScriptAsync(soundCheck)=="true")break;
+      await Task.Delay(150);
+     }
+     if(await core.ExecuteScriptAsync(soundCheck)!="true")throw new Exception("练习室变速循环或全窗读谱验证失败");
+     await core.ExecuteScriptAsync("$('bandPlay').click();$('bandClear').click();$('bandStand').click();$('bandExit').click()");
      if(await core.ExecuteScriptAsync("a.queue.map(x=>x.uid).join('|')===window.originalPracticeQueue")!="true")throw new Exception("练习室修改了房间队列");
-     line+=" Band direct selection, queue, detected stems, dual + standard notation OK";
+     line+=" Band direct selection, queue, detected stems, dual + standard notation, 0.75x audio loop, reader OK";
     }
     if(await core.ExecuteScriptAsync("Boolean($('stage').classList.contains('albumMode') && parseFloat(getComputedStyle($('line')).fontSize)>parseFloat(getComputedStyle($('next')).fontSize))")!="true")throw new Exception("当前歌词字号异常");
     if(await core.ExecuteScriptAsync("(()=>{$('keyDown').click(); const ok=guideKey()===-1 && appliedKey===0 && requestedKey===0; $('keyReset').click(); return ok && guideKey()===0})()")!="true")throw new Exception("个人演唱标准校验失败");

@@ -42,9 +42,9 @@
  entry.id='bandRoom';entry.textContent='乐队练习室'
  $('toWatch').after(entry)
  const css=document.createElement('link');css.rel='stylesheet';css.href='/band-room.css';document.head.append(css)
- const call=async(path,method='GET',body)=>{
-  const r=await fetch('/band/'+path,{method,body,headers:{'X-Echo-Band':'1'}})
-  if(!r.ok)throw Error(({409:'已有分析任务，请稍候',400:'请选择 180 MB 以内的音频',503:'缺少本机六轨模型',404:'文件暂不可用或没有识别到音符'})[r.status]||'本机练习服务暂不可用')
+ const call=async(path,method='GET',body,signal)=>{
+  const r=await fetch('/band/'+path,{method,body,signal,headers:{'X-Echo-Band':'1'}})
+  if(!r.ok)throw Error(({409:'已有分析任务，请稍候',400:'请选择 300 MB 以内的音频',503:'缺少本机六轨模型',404:'文件暂不可用或没有识别到音符'})[r.status]||'本机练习服务暂不可用')
   return r
  }
  const originalStems={guitar:'吉他',left:'吉他 · 左侧',right:'吉他 · 右侧',bass:'贝斯',piano:'钢琴 / 键盘',drums:'鼓组',vocals:'人声',other:'其他'}
@@ -53,10 +53,41 @@
  const configKey=()=>'band-config/'+prefix()
  const folderKey=()=>'band-folder/'+prefix()
  const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
- class TrackIssue extends Error{}
+ class TrackIssue extends Error{
+  constructor(message,choices=[]){super(message);this.choices=choices}
+ }
+ // Preserve version and arrangement labels while allowing track numbers.
+ function filenameKeys(stem){
+  const plain=norm(stem),short=norm(stem.replace(/^(?:CD\s*\d{1,2}[- _]+)?(?:\d{1,3}[.、_ -]+|\[\d{1,3}\]\s*)/i,''))
+  return new Set([plain,short])
+ }
  // Search only names from the connected folder. Opening the picker or searching
  // should not hydrate cloud tracks. Read bytes only for an explicit selection.
- const selectedFiles=new WeakMap()
+ const selectedFiles=new WeakMap(),versions=new Map()
+ // Remember explicit disambiguations only for this profile and this session.
+ // Never cache a path, file bytes, or a guessed match in persistent settings.
+ const versionKey=item=>{
+  const k=trackKey(item)
+  return /^(net:|bv:)/.test(k)?folderKey()+'|'+k:''
+ }
+ const hasVersions=()=>[...versions.keys()].some(k=>k.startsWith(folderKey()+'|'))
+ function forgetVersions(){
+  for(const k of versions.keys())if(k.startsWith(folderKey()+'|'))versions.delete(k)
+ }
+ async function remembered(item,dir,signal,report){
+  const key=versionKey(item),choice=key&&versions.get(key)
+  if(!choice)return
+  try{
+   if(await dir.resolve(choice.handle)){
+    const f=await waitSource(choice.handle.getFile(),signal)
+    if(f.size===choice.size&&f.lastModified===choice.lastModified&&await checkedAudio(f,item,signal)){
+     report('正在取回上次选定的版本…')
+     return await readConnectedFile(f,signal,report)
+    }
+   }
+  }catch{signal.throwIfAborted()}
+  versions.delete(key)
+ }
  async function* folderFiles(dir,signal,report){
   const folders=[dir]
   let visited=0
@@ -73,6 +104,7 @@
  async function connectLibrary(){
   const dir=await window.showDirectoryPicker({mode:'read',id:'echo-band'})
   await library('put',folderKey(),dir)
+  forgetVersions()
   return dir
  }
  window.findPracticeFiles=async()=>{
@@ -81,6 +113,39 @@
   const label=document.createElement('small'),connect=document.createElement('button')
   panel.id='bandLibrary';info.className='row';label.className='grow';connect.type='button'
   info.append(label,connect);panel.append(info,list);$('results').before(panel)
+  const ready=document.createElement('div')
+  ready.id='bandRecent';panel.before(ready)
+  // Nothing in this list is sent to the room. Filter existing device
+  // assets immediately, independently of either provider's search response.
+  function showRecent(){
+   const available=new Map()
+   for(const [key,row] of [...recent].reverse()){
+    if(row.owner===me&&row.meta?.title)available.set(key,row.meta)
+   }
+   for(const x of [t,...(a?.queue||[]),...(a?.lineup||[])]){
+    if(x?.by!==me||!x.title||x.demo||x.duration>600||!trackKey(x))continue
+    if(readyMedia.get(x.uid)?.audioBlob||localFiles.get(x.file))available.set(trackKey(x),x)
+   }
+   const needle=norm(input.value)
+   ready.replaceChildren()
+   const list=[...available.values()].filter(x=>!needle||norm([x.title,x.artist,x.author,x.id,x.bv,x.biliAudio].join(' ')).includes(needle))
+   ready.hidden=!list.length
+   if(!list.length)return
+   const label=document.createElement('small')
+   label.textContent='本机已准备的音轨 · 直接练习'
+   ready.append(label)
+   for(const item of list.slice(0,needle?5:3)){
+    const b=document.createElement('button'),name=document.createElement('strong'),desc=document.createElement('small')
+    name.textContent=item.title
+    desc.textContent=[item.artist||item.author,item.duration&&Math.floor(item.duration/60)+':'+String(Math.floor(item.duration%60)).padStart(2,'0')].filter(Boolean).join(' · ')
+    b.type='button';b.title=[item.title,desc.textContent].filter(Boolean).join(' · ')
+    b.onclick=()=>window.openPractice(item)
+    b.append(name,desc);ready.append(b)
+   }
+  }
+  showRecent()
+  input.addEventListener('input',showRecent,{signal})
+  document.addEventListener('practice-ready',showRecent,{signal})
   let dir,index,timer,limit=3
   dialog.addEventListener('close',()=>{abort.abort();clearTimeout(timer);index=null},{once:true})
   const active=()=>!signal.aborted&&panel.isConnected&&dialog.open
@@ -154,10 +219,13 @@
   if(!dir)return
   if(await dir.queryPermission({mode:'read'})!=='granted')throw new TrackIssue('曲库读取权限已过期。点「重新获取」允许本次读取。')
   const bv=item.biliAudio||item.bv,title=norm(item.title),artist=norm(item.artist||item.author)
-  const matches=[]
-  for await(const {handle} of folderFiles(dir,signal,report)){
+  const choice=await remembered(item,dir,signal,report)
+  if(choice)return choice
+  const matches=[],similar=[]
+  const terms=typeof songQueries==='function'?songQueries(item).map(norm).filter(x=>x.length>=3):[]
+  for await(const {handle,album} of folderFiles(dir,signal,report)){
     const stem=handle.name.replace(/[.][^.]+$/,''),name=norm(stem)
-    const tokens=stem.split(/[^a-zA-Z0-9]+/)
+    const tokens=stem.split(/[^a-zA-Z0-9]+/),names=filenameKeys(stem)
     let rank=0
     if(bv&&tokens.some(x=>/^BV[a-z0-9]{10}$/i.test(x))){
      if(!tokens.includes(bv))continue
@@ -167,35 +235,53 @@
      rank=item.cid&&tokens.includes(String(item.cid))?4:3
     }else if(!bv&&item.id&&/^\d+$/.test(item.id)&&(stem===String(item.id)||new RegExp('^'+item.id+'[ _.-]+').test(stem)&&title&&name.includes(title))){
      rank=4
-    }else if(title&&artist&&(name===title+artist||name===artist+title)){
+    }else if(title&&artist&&(names.has(title+artist)||names.has(artist+title)||names.has(title)&&norm(album)===artist)){
      rank=2
-    }else if(title&&name===title&&item.duration>0){
+    }else if(title&&names.has(title)&&item.duration>0){
      rank=1
     }
-    if(rank)matches.push({handle,rank})
+    if(rank)matches.push({handle,album,rank})
+    else if(similar.length<24&&terms.length&&!tokens.some(x=>/^BV[a-z0-9]{10}$/i.test(x))&&!/^\d{5,}(?:$|[ _.-])/.test(stem)){
+     // Never hydrate other arrangements just because a short song name matches.
+     const fields=stem.split(/\s+[-–—|]\s+/).map(norm)
+     if(terms.some(x=>names.has(x)||fields.includes(x)||artist&&(names.has(x+artist)||names.has(artist+x))))similar.push({handle,album})
+    }
   }
-  if(!matches.length)return
-  const best=matches.reduce((n,m)=>Math.max(n,m.rank),0),list=matches.filter(m=>m.rank===best)
-  if(list.length>8||list.length>1&&!item.duration)throw new TrackIssue('曲库有多个同名文件，请选择本次使用的版本。')
-  let f
-  for(const {handle} of list){
-   signal.throwIfAborted()
-   report('正在核对版本 · '+handle.name)
-   const candidate=await waitSource(handle.getFile(),signal)
-   if(candidate.size>180000000||!candidate.size){
-    if(list.length===1)throw new TrackIssue('曲库文件为空或超过 180 MB。')
-    continue
+  const offer=()=>new TrackIssue('找到歌名相近的文件，请选中对应版本。将核对时长，并在本次使用期间记住你的选择。',similar)
+  if(!matches.length){
+   if(similar.length)throw offer()
+   return
+  }
+  const ambiguous=choices=>new TrackIssue('曲库有多个匹配版本，选一个开始分轨。本次使用期间会记住你的选择。',choices)
+  let checked=0,unreadable=false
+  // An old preview named after the provider's numeric id must not hide
+  // a complete artist/title match. Stop before reading unrelated versions.
+  for(const rank of [4,3,2,1]){
+   const list=matches.filter(m=>m.rank===rank)
+   if(!list.length)continue
+   if(checked+list.length>8||list.length>1&&!item.duration)throw ambiguous(matches.filter(m=>m.rank<=rank))
+   const exact=[]
+   for(const row of list){
+    signal.throwIfAborted();checked++
+    report('正在核对版本 · '+row.handle.name)
+    let file
+    try{file=await waitSource(row.handle.getFile(),signal)}
+    catch{signal.throwIfAborted();unreadable=true;continue}
+    if(!file.size||file.size>300000000){
+     if(matches.length===1)throw new TrackIssue('曲库文件为空或超过 300 MB。')
+     continue
+    }
+    if(item.duration&&!await checkedAudio(file,item,signal))continue
+    exact.push({...row,file})
    }
-   if(item.duration&&!await checkedAudio(candidate,item,signal))continue
-   if(f)throw new TrackIssue('曲库中有多个匹配版本，请手动选择本次使用的音频或 MP4。')
-   f=candidate
+   if(exact.length>1)throw ambiguous(exact)
+   if(exact.length)return readConnectedFile(exact[0].file,signal,report)
   }
-  if(!f)throw new TrackIssue('曲库文件与所选版本时长不符或无法解码，请核对版本或分 P。')
-  // Reading a cloud placeholder hydrates only the matched file using its sync client.
-  return readConnectedFile(f,signal,report)
+  if(similar.length)throw offer()
+  throw new TrackIssue(unreadable?'无法读取匹配的文件，请检查同步盘连接和曲库权限。':'曲库文件与所选版本时长不符或无法解码，请核对版本或分 P。')
  }
  async function readConnectedFile(f,signal,report){
-  if(!f.size||f.size>180000000)throw new TrackIssue('曲库文件为空或超过 180 MB。')
+  if(!f.size||f.size>300000000)throw new TrackIssue('曲库文件为空或超过 300 MB。')
   const parts=[]
   for(let pos=0;pos<f.size;){
    signal.throwIfAborted()
@@ -217,8 +303,10 @@
  }
  function sameSource(x,y){
   if(!x||!y)return false
-  if(x.uid&&y.uid)return x.uid===y.uid
-  return !!trackKey(x)&&trackKey(x)===trackKey(y)
+  // A requeue gets a fresh uid, but the recording and part stay the same.
+  const key=trackKey(x)
+  if(key&&!key.startsWith('queue:'))return key===trackKey(y)
+  return !!x.uid&&x.uid===y.uid
  }
  window.trackPracticeSource=(item,task)=>{
   if(!trackKey(item))return
@@ -230,16 +318,18 @@
  }
  window.rememberPracticeSource=(item,blob)=>{
   const key=trackKey(item)
-  if(!key||!(blob instanceof Blob)||!blob.size||blob.size>180000000)return
+  if(!key||!(blob instanceof Blob)||!blob.size||blob.size>300000000)return
   recent.delete(key)
-  recent.set(key,{owner:me,blob})
+  const {uid,id,bv,cid,biliAudio,title,duration,artist,author}=item
+  recent.set(key,{owner:me,blob,meta:{uid,id,bv,cid,biliAudio,title,duration,artist,author}})
   for(const job of preparing)if(job.owner===me&&sameSource(item,job.item))job.ready(item)
   let size=0
   for(const [id,row] of [...recent].reverse()){
    size+=row.blob.size
-   if(size>180000000||row.owner!==me)recent.delete(id)
+   if(size>300000000||row.owner!==me)recent.delete(id)
   }
   while(recent.size>5)recent.delete(recent.keys().next().value)
+  document.dispatchEvent(new Event('practice-ready'))
  }
  function waitSource(task,signal){
   signal.throwIfAborted()
@@ -250,13 +340,25 @@
   })
  }
  async function checkedAudio(blob,item,signal){
-  if(!(blob instanceof Blob)||!blob.size||blob.size>180000000)return
+  if(!(blob instanceof Blob)||!blob.size||blob.size>300000000)return
   if(item.duration>0){
-   const d=await waitSource(durationOf(blob).catch(()=>NaN),signal)
+   const d=await durationOf(blob,signal).catch(()=>NaN)
+   signal.throwIfAborted()
    // A preview or a different live edit must not be scored as a full song.
    if(!Number.isFinite(d)||Math.abs(d-item.duration)>Math.max(1,Math.min(3,item.duration*.02)))return
   }
   return blob
+ }
+ async function cachedAudio(url,item,signal){
+  const stop=AbortSignal.any([signal,AbortSignal.timeout(15000)])
+  try{
+   const res=await fetch(url,{signal:stop,headers:{'X-Echo-Band':'1'}})
+   if(!res.ok||Number(res.headers.get('content-length'))>300000000){
+    await res.body?.cancel()
+    return
+   }
+   return await checkedAudio(await res.blob(),item,stop)
+  }catch{signal.throwIfAborted()}
  }
  async function fromSession(item,signal,report){
   const key=trackKey(item)
@@ -288,7 +390,7 @@
    if(entry){
     if(!entry.audioBlob&&!entry.ready){
      report('正在等播放器准备完整音轨…')
-     await waitSource(entry.audioReady||entry.promise,signal)
+     await waitSource(entry.audioReady||entry.promise,signal).catch(()=>{signal.throwIfAborted()})
     }
     const src=await checkedAudio(entry.audioBlob,item,signal)
     if(src)return src
@@ -297,18 +399,23 @@
    const own=await checkedAudio(localFiles.get(x.file),item,signal)
    if(own)return own
    if(!/^[a-z0-9_-]{8,80}$/i.test(x.file))continue
-   const res=await fetch('/audio/'+encodeURIComponent(x.file),{signal})
-   if(res.ok){
-    const src=await checkedAudio(await res.blob(),item,signal)
-    if(src)return src
-   }
+   const src=await cachedAudio('/audio/'+encodeURIComponent(x.file),item,signal)
+   if(src)return src
   }
  }
  async function resolve(item,signal,report){
   if(!item)return
   if(selectedFiles.has(item)){
-   const f=await waitSource(selectedFiles.get(item).getFile(),signal)
-   return readConnectedFile(f,signal,report)
+   const handle=selectedFiles.get(item),key=versionKey(item)
+   const f=await waitSource(handle.getFile(),signal)
+   if(item.duration&&!await checkedAudio(f,item,signal))throw new TrackIssue('文件时长不符，请选择匹配版本。')
+   const src=await readConnectedFile(f,signal,report)
+   if(key){
+    if(versions.size>=32)versions.delete(versions.keys().next().value)
+    versions.set(key,{handle,size:f.size,lastModified:f.lastModified})
+    selectedFiles.delete(item)
+   }
+   return src
   }
   if(item.demo)return (await fetch('/neon.wav',{signal})).blob()
   if(item.key&&item.key.startsWith(prefix())){
@@ -316,27 +423,37 @@
    if(saved?.file||saved?.visual)return saved.file||saved.visual
    if(saved?.song)item={...item,...saved.song}
   }
+  // Missing or evicted player assets are cache misses, not a failed import.
   const active=await fromSession(item,signal,report)
   if(active)return active
   const bv=item.biliAudio||item.bv
   const key=String(bv||item.id||'')
-  const keys=key?await library('getAllKeys').catch(()=>[]):[]
-  for(const k of keys.reverse()){
+  const stored=savedSongIndex(await library('getAllKeys').catch(()=>[]))
+  const title=norm(item.title),artist=norm(item.artist||item.author)
+  const local=[]
+  for(const row of stored.reverse()){
    signal.throwIfAborted()
-   if(!k.startsWith(prefix()))continue
-   let meta;try{meta=JSON.parse(k.slice(prefix().length))}catch{continue}
-   if(String(meta[2])!==key&&(!bv||meta[0]!==item.title))continue
-   const saved=await library('get',k)
-   if(!sameSource(item,saved?.song))continue
+   if(!row.size&&!row.mvSize)continue
+   const idMatches=key&&String(row.id)===key
+   const sameName=title&&title===norm(row.title)
+   const metadata=sameName&&artist&&artist===norm(row.artist)&&item.duration>0&&row.duration>0&&Math.abs(row.duration-item.duration)<=2
+   if(!idMatches&&!(bv&&sameName)&&!metadata)continue
+   const saved=await library('get',row.key).catch(()=>null)
+   if(!saved?.song)continue
+   const direct=sameSource(item,saved.song)
+   // A local import may have no catalogue id. Require artist, title and
+   // duration, and never override a conflicting provider id or video part.
+   const localMatch=metadata&&!item.cid&&!saved.song.id&&!saved.song.biliAudio&&!saved.song.bv&&!saved.song.cid
+   if(!direct&&!localMatch)continue
    const src=await checkedAudio(saved.file||saved.visual,item,signal)
-   if(src)return src
+   if(!src)continue
+   if(direct)return src
+   local.push(src)
   }
+  if(local.length===1)return local[0]
   if(/^BV[a-z0-9]{10}$/i.test(bv||'')){
-   const res=await fetch('/band/cache/'+bv+(item.cid?'?cid='+encodeURIComponent(item.cid):''),{signal,headers:{'X-Echo-Band':'1'}})
-   if(res.ok){
-    const src=await checkedAudio(await res.blob(),item,signal)
-    if(src)return src
-   }
+   const src=await cachedAudio('/band/cache/'+bv+(item.cid?'?cid='+encodeURIComponent(item.cid):''),item,signal)
+   if(src)return src
   }
   return folderTrack(item,await library('get',folderKey()),signal,report)
  }
@@ -369,18 +486,18 @@
   d.innerHTML=`<div class="bandHead"><div><small>ECHOPARTY　 /　 STUDIO　·　分轨与读谱</small><h2>乐队练习室</h2></div><div><button id="bandBackground" hidden>后台处理</button> <button id="bandExit">返回 KTV　×</button></div></div>
   <div id="bandIntro"><div class="bandArt"></div><h3>选一首歌，分轨练习</h3><p>选曲后自动取回个人曲库或本机的完整音轨，后台分离并生成乐谱。</p>
   <label>吉他 <select id="bandGuitarCount"><option value="6">六弦</option><option value="7">七弦 · B1</option></select></label> <label>贝斯 <select id="bandBassCount"><option value="4">四弦</option><option value="5">五弦 · B0</option></select></label> <label>双吉他 <select id="bandRoles"><option value="roles">主音 / 节奏（估计）</option><option value="pan">左侧 / 右侧</option></select></label>
-  <div class="bandSources"><input hidden id="bandFile" type="file" accept=".mp3,.flac,.wav,.mp4,.m4a"><button class="bandHot" id="bandFind">搜索歌曲 / 视频 / 歌单</button><button id="bandChoose" disabled>选择音频 / MP4</button> <button id="bandProjectOpen">打开工程</button><input hidden type="file" id="bandProjectFile" accept=".echoband"><button hidden id="bandInstall">安装六轨模型</button><button id="bandFolder">连接本机 / 同步盘曲库</button><button id="bandRetry" hidden>重新获取</button><button hidden id="bandForget">断开曲库</button></div><button id="bandCurrent" hidden></button><p id="bandSelected"></p>
-  <p id="bandHint">WAV / FLAC / MP3 / MP4　·　最长 10 分钟　·　最大 180 MB</p>
-  <progress hidden id="bandProgress" max="100"></progress></div>
+  <div class="bandSources"><input hidden id="bandFile" type="file" accept=".mp3,.flac,.wav,.mp4,.m4a"><button class="bandHot" id="bandFind">搜索歌曲 / 视频 / 歌单</button><button id="bandChoose" disabled>选择音频 / MP4</button> <button id="bandProjectOpen">打开工程</button><input hidden type="file" id="bandProjectFile" accept=".echoband"><button hidden id="bandInstall">安装六轨模型</button><button id="bandFolder">连接本机 / 同步盘曲库</button><button id="bandRetry" hidden>重新获取</button><button hidden id="bandVersions">重选曲库版本</button><button hidden id="bandForget">断开曲库</button></div><button id="bandCurrent" hidden></button><p id="bandSelected"></p><div id="bandAlternatives" hidden></div>
+  <p id="bandHint" role="status">WAV / FLAC / MP3 / MP4　·　最长 10 分钟　·　最大 300 MB</p>
+  <div hidden id="bandSteps" aria-hidden="true"><span>读取</span><span>分轨</span><span>识别音符</span><span>生成乐谱</span></div><progress hidden id="bandProgress" aria-label="音轨处理进度" max="100"></progress></div>
   <div id="bandMix" hidden>
   <section class="bandProjectBar"><button id="bandFocus" aria-pressed="true">专注读谱</button>
   <strong id="bandName"></strong> <button id="bandProjectSave" title="含音轨及所选视频，仅存本机">保存工程</button> <small id="bandProjectState"></small></section>
   <video id="bandVideo" hidden muted playsinline></video>
-  <div class="bandTransport"><button class="bandHot" id="bandPlay">播放</button><span id="bandTime"></span><input aria-label="进度" id="bandSeek" type="range" value="0" min="0" step=".01"><select aria-label="速度" id="bandRate"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option></select><button id="bandA">设 A</button><button id="bandB">设 B</button><button id="bandClear">清除循环</button></div>
+  <div class="bandTransport"><button class="bandHot" id="bandPlay">播放</button><span id="bandTime"></span><input aria-label="进度" id="bandSeek" type="range" value="0" min="0" step=".01"><select aria-label="速度" id="bandRate"><option value="0.5">0.5×</option><option value="0.6">0.6×</option><option value="0.7">0.7×</option><option value="0.75">0.75×</option><option value="0.8">0.8×</option><option value="0.9">0.9×</option><option value="1" selected>1×</option><option value="1.1">1.1×</option><option value="1.25">1.25×</option></select><button id="bandClick" aria-pressed="false" title="跟随速度、变拍和循环，仅本机听到">节拍器</button><button id="bandA">设 A</button><button id="bandB">设 B</button><button id="bandClear">清除循环</button></div>
   <button id="bandAll" aria-pressed="false">显示全部声部</button><span id="bandEmpty" hidden>未检出清晰声部，可展开全部手动核对。</span>
   <details><summary>分轨混音　<span id="bandSpace"></span></summary>
   <button id="bandSplit">拆分双吉他</button><div id="bandTracks"></div></details>
-  <details><summary>速度与拍号</summary><div class="bandTransport"><label>♩ BPM <input type="number" id="bandBpm" min="30" max="320" step=".1"></label>
+  <details><summary>速度与拍号</summary><div class="bandTransport"><label>节拍音量 <input type="range" id="bandClickVolume" min="0" max="100" value="45"></label><label>♩ BPM <input type="number" id="bandBpm" min="30" max="320" step=".1"></label>
   <select id="bandFactor" aria-label="调整速度计数"><option value="">速度倍率</option><option value="0.5">× ½</option><option value="0.66666667">× ⅔</option><option value="1.5">× 1.5</option><option value="2">× 2</option><option value="3">× 3</option></select><select id="bandMeter" aria-label="拍号"></select><input id="bandGroup" aria-label="强拍分组" placeholder="分组 2+2+3" style="width:108px" maxlength="31"><button id="bandMark">此处设强拍 / 变拍</button><button id="bandAuto">恢复自动</button>
   <button id="bandGuess" hidden></button><span id="bandMeterNow"></span></div><span id="bandConfirm" role="status"></span><div id="bandMarks"></div></details>
   <section id="bandScores"><div class="bandTransport"><select id="bandInstrument" aria-label="谱面"><option value="guitar">吉他六线谱</option><option value="left">左吉他 TAB</option><option value="right">右吉他 TAB</option><option value="piano">钢琴双谱表</option><option value="drums">鼓组谱</option><option value="vocals">人声旋律</option><option value="harmony">和声候选 · 人声</option><option value="other">其他 · 混合旋律</option><option value="strings">弦乐</option><option value="synth">电子 / 其他 · 复音候选</option><option value="pad">铺底候选 · 长音</option><option value="bass">贝斯四线谱</option></select><button id="bandSolo">独听此轨</button><small id="bandWeak"></small><select aria-label="显示范围" id="bandScale"><option value="4">2 秒</option><option selected value="8">4 秒</option><option value="16">8 秒</option></select><select id="bandDetail" aria-label="谱面筛选"><option value="0">完整音符</option><option value="0.15">精简 · ≥150 ms</option><option value="0.225">长音 · ≥225 ms</option></select><span id="bandCount"></span><span id="bandBeat"></span><button id="bandTxt">导出 TAB</button><button id="bandMidi">导出 MIDI</button></div>
@@ -398,8 +515,8 @@
   <div id="bandAnalysis" style="font-size:13px;color:#9ddcd9;line-height:1.7"></div>
   <div id="bandFretInfo"><span id="bandTune"></span><strong id="bandPosition"></strong></div>
   <div id="bandPage" hidden>
-  <div class="bandTransport"><button id="bandPrev" aria-label="上一小节">‹</button><strong id="bandPageNo"></strong><button id="bandNext" aria-label="下一小节">›</button><select aria-label="记谱乐器" id="bandPart"></select><select id="bandSpan" aria-label="每行小节数"><option value="2">两小节</option><option value="1">单小节</option><option value="4">双行预读</option></select><select id="bandZoom" aria-label="谱面缩放"><option value="1">适应宽度</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><label>跳到 <input id="bandJump" type="number" min="1" aria-label="小节序号"></label><label id="bandHarmonyLabel" title="显示及导出估算和弦"><input type="checkbox" id="bandHarmony" checked> 和弦</label><button id="bandXML">导出 MusicXML</button><span id="bandNoteHelp"></span></div>
-  <div id="bandPaper"><div id="bandInk"></div><div id="bandCursor"></div></div></div>
+  <div class="bandTransport"><button id="bandStand" aria-pressed="false" title="全窗看谱（F） · Esc 返回">全窗看谱</button><button id="bandPrev" aria-label="上一小节">‹</button><strong id="bandPageNo"></strong><button id="bandNext" aria-label="下一小节">›</button><button id="bandLoopBar" aria-pressed="false" title="以当前小节为循环范围，再点一次取消（L）">循环本小节</button><select aria-label="记谱乐器" id="bandPart"></select><select id="bandSpan" aria-label="每行小节数"><option value="2">两小节</option><option value="1">单小节</option><option value="4">双行预读</option><option value="8">多行读谱</option></select><select id="bandZoom" aria-label="谱面缩放"><option value="1">适应宽度</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><label>跳到 <input id="bandJump" type="number" min="1" aria-label="小节序号"></label><label id="bandHarmonyLabel" title="显示及导出估算和弦"><input type="checkbox" id="bandHarmony" checked> 和弦</label><button id="bandXML">导出 MusicXML</button><button id="bandScoreXML" title="合并当前显示且有音符的声部，双吉他按当前拆分设置导出">导出总谱</button><span id="bandNoteHelp"></span></div>
+  <div id="bandPaper" role="region" aria-label="标准谱 · 左右键换小节，L 循环，F 全窗看谱" tabindex="0"><div id="bandInk"></div><div id="bandCursor"></div></div></div>
   <canvas id="bandCanvas"></canvas>
   <div class="bandTransport"><button id="bandListen">开始跟弹</button><label>补偿 <input type="number" min="0" max="600" step="10" value="0" id="bandLag"> ms</label><span id="bandFeedback">本机麦克风 / 声卡 · 请戴耳机</span></div>
   </section><small>声部和谱面由本机估计，可能串音。隐藏声部不影响混音。退出前请先保存工程。</small></div>
@@ -436,8 +553,62 @@
   const fail=e=>{el('Error').textContent=e.message}
   const wait=ms=>new Promise(r=>setTimeout(r,ms))
   const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
-  const release=()=>{if(job){call(job+'/close','POST').catch(()=>{});job=''}}
-  function pause(){run=false;video.pause();tracks.forEach(t=>t.media.pause());el('Play').textContent='播放'}
+  const release=()=>{if(job){const id=job;job='';return call(id+'/close','POST').catch(()=>{})}}
+  let loopEngine=null,clockLoop=null,loopLoading=false,playToken=0,lastCycle=0
+  const audioAt=()=>clockLoop?.position()??tracks[0]?.media.currentTime??0
+  function releaseLoop(){
+   playToken++;loopLoading=false
+   if(clockLoop){
+    const at=audioAt()
+    clockLoop.stop();clockLoop=null
+    for(const t of tracks)t.media.currentTime=at
+   }
+  }
+  function playVideo(){
+   if(!video.hidden&&video.paused)video.play().catch(e=>{
+    if(e.name!=='AbortError'&&!closed){video.hidden=true;fail(Error('此视频编码无法预览，继续播放分轨'))}
+   })
+  }
+  async function startStems(){
+   const token=++playToken,valid=()=>run&&!closed&&token===playToken
+   const begin=A||0,end=B,at=audioAt(),rate=+el('Rate').value
+   resetClicks()
+   const bar=el('Seek')
+   if(end!==null&&at>=begin-.0001&&at<end&&end-begin>=.25&&end-begin<=20){
+    for(const t of tracks)t.media.pause()
+    video.pause()
+    loopLoading=true;bar.dataset.clock='loading'
+    try{
+     clickCtx??=new AudioContext({latencyHint:'interactive'})
+     await clickCtx.resume()
+     const {BandLoop}=await import('/band-loop.js')
+     if(!valid())return
+     loopEngine??=new BandLoop(clickCtx)
+     const plan=await loopEngine.prepare(tracks,assets,begin,end,rate)
+     if(!valid())return
+     loopEngine.start(plan,Math.max(at,begin))
+     clockLoop=loopEngine;lastCycle=0;loopLoading=false;bar.dataset.clock='audio'
+     playClicks(tracks[0].media)
+     return
+    }catch{
+     if(!valid())return
+     loopEngine?.stop();clockLoop=null
+    }
+   }
+   // Long selections and browsers without Web Audio keep the streaming player.
+   loopLoading=false;bar.dataset.clock='media'
+   playVideo()
+   try{await Promise.all(tracks.map(t=>t.media.play()))}catch(e){if(valid()){pause();fail(e)}}
+  }
+  function pause(){
+   run=false;releaseLoop();resetClicks();video.pause()
+   tracks.forEach(t=>t.media.pause());el('Play').textContent='播放'
+  }
+  function updateLoop(){
+   const resume=run&&(clockLoop||loopLoading)
+   releaseLoop();reflectLoop();resetClicks()
+   if(resume)startStems()
+  }
   const abort=new AbortController()
   let processing=false
   const badge=txt=>{if(background)entry.textContent='练习室 · '+txt}
@@ -451,10 +622,10 @@
   d.onclose=()=>{
    if(d.open)return
    if(d.returnValue==='background'){d.returnValue='';return}
-   closed=true;abort.abort();stopCoach();cancelAnimationFrame(drawId);clearInterval(timer);pause();release();for(const url of urls)URL.revokeObjectURL(url);d.remove()}
+   closed=true;abort.abort();stopCoach();cancelAnimationFrame(drawId);clearInterval(timer);pause();loopEngine?.clear();clickCtx?.close().catch(()=>{});release();for(const url of urls)URL.revokeObjectURL(url);d.remove()}
   function mayExit(){return !dirty||confirm('校谱和节拍修改尚未保存，仍要退出吗？')}
   el('Exit').onclick=()=>{if(mayExit())d.close('exit')}
-  d.oncancel=e=>{if(processing){e.preventDefault();el('Background').click()}else if(!mayExit())e.preventDefault()}
+  d.oncancel=e=>{if(d.classList.contains('stand')){e.preventDefault();stand(false)}else if(processing){e.preventDefault();el('Background').click()}else if(!mayExit())e.preventDefault()}
   el('Choose').onclick=()=>el('File').click()
   function levels(){
    showSolo()
@@ -464,14 +635,23 @@
     t.row.classList.toggle('off',t.media.muted)
     for(const key of ['solo','mute'])t.row.querySelector('.'+key).setAttribute('aria-pressed',t[key])
    }
+   clockLoop?.volume()
   }
   function trackName(key){
    return levelsDB.guitars?.mode==='roles'?({left:'lead-guitar',right:'rhythm-guitar'}[key]||key):key
   }
   function save(url,name){const a=document.createElement('a');a.href=url;a.download=name;a.click()}
-  function seek(v,loop=false){resetCoach(v,loop);if(!video.hidden)video.currentTime=v;tracks.forEach(t=>t.media.currentTime=v)}
+  function seek(v,loop=false){
+   const restart=run&&(clockLoop||loopLoading||B!==null&&!loop)
+   if(restart)releaseLoop()
+   resetClicks();resetCoach(v,loop)
+   if(!video.hidden)video.currentTime=v
+   tracks.forEach(t=>t.media.currentTime=v)
+   if(restart)startStems()
+  }
   async function add(key){
-   if(!assets[key])assets[key]=await (await call(job+'/'+key+'.wav')).blob()
+   if(!assets[key])assets[key]=await (await call(job+'/'+key+'.wav','GET',null,abort.signal)).blob()
+   if(closed)return
    const url=blobURL(assets[key]),media=new Audio(url)
    media.preservesPitch=true
    const row=document.createElement('div');row.className='bandRow'
@@ -485,7 +665,7 @@
    for(const k of ['solo','mute'])row.querySelector('.'+k).onclick=()=>{t[k]=!t[k];if(t[k])t[k==='solo'?'mute':'solo']=false;levels()}
    const gain=row.querySelector('input')
    media.volume=.8
-   gain.oninput=()=>{media.volume=gain.value/100;row.querySelector('output').textContent=gain.value+'%'}
+   gain.oninput=()=>{media.volume=gain.value/100;clockLoop?.volume();row.querySelector('output').textContent=gain.value+'%'}
    row.querySelector('.save').onclick=()=>save(url,trackName(key)+'.wav')
    await new Promise((ok,no)=>{media.onloadedmetadata=ok;media.onerror=()=>no(Error('无法载入分轨'));media.load()})
   }
@@ -504,9 +684,14 @@
   function grade(){
    if(!run||!meter||!inputCtx)return
    const main=tracks[0].media
-   if(main.paused||main.seeking)return
-   const rate=main.playbackRate
-   const at=main.currentTime-rate*(meter.fftSize/2/inputCtx.sampleRate+Number(el('Lag').value)/1000)
+   if(loopLoading||!clockLoop&&(main.paused||main.seeking))return
+   const rate=main.playbackRate,delay=meter.fftSize/2/inputCtx.sampleRate+Number(el('Lag').value)/1000
+   if(clockLoop){
+    if(clickCtx.currentTime-delay<clockLoop.begins)return
+    const n=clockLoop.cycle(delay)
+    if(n!==lastCycle){lastCycle=n;resetCoach(clockLoop.begin,true)}
+   }
+   const at=clockLoop?.position(delay)??main.currentTime-rate*delay
    const groups=tabs[keyNow()]
    meter.getFloatTimeDomainData(frames)
    let power=0;for(const f of frames)power+=f*f
@@ -571,7 +756,7 @@
     inputCtx.createMediaStreamSource(inputStream).connect(meter)
     frames=new Float32Array(meter.fftSize);spectrum=new Float32Array(meter.frequencyBinCount)
     detector=Pitchy.PitchDetector.forFloat32Array(frames.length)
-    resetCoach(tracks[0].media.currentTime,restored);restored=false
+    resetCoach(audioAt(),restored);restored=false
     coachClock=setInterval(grade,25)
     el('Listen').textContent='停止跟弹';el('Listen').setAttribute('aria-pressed','true')
     el('Feedback').textContent='已开输入 · 请戴耳机，播放后开始判定'
@@ -607,7 +792,7 @@
    el('MeterNow').textContent=active?active.meter+' · '+active.start.toFixed(2)+' s 起':auto?(sample?.[2]>.13?'自动节拍':'弱节拍 · 待校正'):'固定速度'
   }
   el('Mark').onclick=()=>{
-   const start=Math.floor(tracks[0].media.currentTime*1000)/1000,meter=el('Meter').value
+   const start=Math.floor(audioAt()*1000)/1000,meter=el('Meter').value
    const [num,den]=meter.split('/').map(Number)
    if(!bpm)return fail(Error('请先输入 BPM'))
    const grouping=el('Group').value.trim()
@@ -634,10 +819,13 @@
    const ticks=[]
    const until=changes[0]?.start??Infinity
    if(auto&&levelsDB.beats?.length){
-    for(const v of levelsDB.beats)if(v>=start&&v<end&&v<until)ticks.push([v,false])
+    for(const [j,v] of levelsDB.beats.entries()){
+     if(v>=end||v>=until)break
+     if(v>=start)ticks.push([v,j%4===0?2:0])
+    }
    }else{
     const period=bpm?60/bpm:1
-    for(let v=Math.max(0,Math.ceil(start/period))*period;v<Math.min(end,until);v+=period)ticks.push([v,false])
+    for(let v=Math.max(0,Math.ceil(start/period))*period;v<Math.min(end,until);v+=period)ticks.push([v,Math.round(v/period)%4===0?2:0])
    }
    changes.forEach((c,k)=>{
     const step=240/c.bpm/c.den
@@ -645,6 +833,111 @@
      ticks.push([c.start+i*step,i%c.num===0?2:Number(c.accents.includes(i%c.num))])
    })
    return ticks
+  }
+  // Click through the same local output device as the rehearsal. Scheduling
+  // is based on media time, so playback rate, seeks and A–B jumps all apply.
+  let clickCtx=null,clickOn=false,clicked=-Infinity,lastMedia=null
+  const pendingClicks=new Set()
+  function resetClicks(){
+   clicked=-Infinity;lastMedia=null
+   for(const sound of pendingClicks)try{sound.stop()}catch{}
+   pendingClicks.clear()
+  }
+  el('Click').onclick=async()=>{
+   clickOn=!clickOn
+   resetClicks()
+   if(clickOn)try{
+    clickCtx??=new AudioContext({latencyHint:'interactive'})
+    await clickCtx.resume()
+   }catch{clickOn=false;fail(Error('本机音频输出不可用'))}
+   el('Click').setAttribute('aria-pressed',clickOn)
+  }
+  function playClicks(main){
+   if(!clickOn||!+el('ClickVolume').value||!clickCtx||clickCtx.state!=='running'||!run||loopLoading)return
+   if(clockLoop){
+    const {begin,end,origin,rate,period,begins}=clockLoop,now=clickCtx.currentTime
+    const n=clockLoop.cycle()
+    // Schedule across the wrap. Never retrigger the downbeat on a UI timer.
+    for(let k=n;k<=n+1;k++){
+     const zero=origin+k*period,from=begin+Math.max(0,(now-.035-zero)*rate)
+     if(from>=end||zero>now+.18)continue
+     const to=Math.min(end,begin+(now+.18-zero)*rate)
+     for(const [time,strong] of grid(from-.000001,to-.000001)){
+      const when=zero+(time-begin)/rate
+      if(when<begins-.00001||when<=clicked+.0001)continue
+      clicked=when;pulse(strong,Math.max(when,now+.001))
+     }
+    }
+    return
+   }
+   if(main.paused||main.seeking||main.readyState<2)return
+   if(lastMedia==null){lastMedia=main.currentTime;return}
+   if(main.currentTime===lastMedia)return
+   lastMedia=main.currentTime
+   const at=main.currentTime,rate=main.playbackRate
+   const until=Math.min(B??main.duration,at+rate*.13)
+   for(const [time,strong] of grid(at-.05*rate,until)){
+    if(time<0||time<=clicked+.00001||time<(A??0)&&B!==null)continue
+    clicked=time
+    pulse(strong,clickCtx.currentTime+Math.max(.001,(time-at)/rate))
+   }
+  }
+  function pulse(strong,when){
+    const tone=clickCtx.createOscillator(),gain=clickCtx.createGain()
+    tone.frequency.value=strong===2?1540:strong?1200:920
+    const volume=(+el('ClickVolume').value/100)*(strong===2 ? .20 : strong ? .15 : .115)
+    gain.gain.setValueAtTime(0,when)
+    gain.gain.linearRampToValueAtTime(volume,when+.001)
+    gain.gain.exponentialRampToValueAtTime(.00001,when+.037)
+    tone.connect(gain).connect(clickCtx.destination)
+    pendingClicks.add(tone)
+    tone.onended=()=>{pendingClicks.delete(tone);tone.disconnect();gain.disconnect()}
+    tone.start(when);tone.stop(when+.04)
+  }
+  function barStart(bar){
+   // The score absorbs up to 40 ms of leading silence in the first measure.
+   // Loop on the first beat itself, so the lead-in does not repeat.
+   const beat=levelsDB.beats?.[0]
+   if(auto&&bar?.start===0&&beat>0&&beat<=.04&&bar.stop>beat&&(changes[0]?.start??Infinity)>beat)return beat
+   return bar?.start
+  }
+  function reflectLoop(){
+   el('A').textContent=A===null?'设 A':'A '+A.toFixed(1)
+   el('B').textContent=B===null?'设 B':'B '+B.toFixed(1)
+   el('Clear').disabled=A===null&&B===null
+   let first=-1,last=-1
+   if(B!==null){
+    first=bars.findIndex(b=>barStart(b)===A)
+    last=bars.findIndex(b=>b.stop===B)
+   }
+   const selected=first>=0&&last>=first
+   el('LoopBar').setAttribute('aria-pressed',selected)
+   el('LoopBar').textContent=selected&&last!==first?'循环 '+(first+1)+'–'+(last+1)+' ×':'循环本小节'
+   for(const button of el('Ink').querySelectorAll('.bandMeasure')){
+    const i=+button.dataset.index
+    button.setAttribute('aria-pressed',selected&&i>=first&&i<=last)
+   }
+   const bar=el('Seek')
+   bar.style.setProperty('--a',(A||0)*100/bar.max+'%')
+   bar.style.setProperty('--b',(B??A??0)*100/bar.max+'%')
+   bar.classList.toggle('hasLoop',B!==null)
+  }
+  function loopBars(from,to=from){
+   const left=bars[Math.min(from,to)],right=bars[Math.max(from,to)]
+   if(!left||!right)return
+   if(A===barStart(left)&&B===right.stop){el('Clear').click();return}
+   A=barStart(left);B=right.stop;reflectLoop();seek(A)
+  }
+  function jumpTo(v){
+   // Navigation outside a closed range should not snap straight back to A.
+   if(B!==null&&(v<(A||0)-.04||v>=B)){
+    A=B=null;reflectLoop()
+   }
+   seek(v)
+  }
+  el('LoopBar').onclick=()=>{
+   if(el('LoopBar').getAttribute('aria-pressed')==='true')el('Clear').click()
+   else loopBars(measure)
   }
   let lastDraw=-1,drawId=0,from=0,px=0,bpm=0,splitMode=false
   const metaNotes={},unfiltered={}
@@ -698,8 +991,12 @@
    for(const key of Object.keys(unfiltered))selectNotes(key)
    el('Instrument').onchange()
   }
+  let lastWidth=0,lastHeight=0
   function draw(time,force=false){
-   if(!visible.size)return
+   if(!visible.size||!d.open)return
+   const heightLimit=d.classList.contains('stand')?el('Paper').clientHeight:0
+   if(!force&&time===lastDraw&&lastHeight===heightLimit&&lastWidth===d.clientWidth&&(!pageView||measure>=0&&pageSignature!==null))return
+   lastWidth=d.clientWidth;lastHeight=heightLimit
    updateGrid(time)
    if(pageView&&!overview&&!editing){
     if(!el('Page').hidden)drawPage(time)
@@ -785,7 +1082,7 @@
     if(el('Position').textContent!==content)el('Position').textContent=content
    }
    const group=tabs[key].findLast(g=>g[0]<=time)
-   const chord=levelsDB.chords?.find(g=>time>=g[0]&&time<g[1])
+   const chord=levelsDB.chords?.find(g=>time+.000001>=g[0]&&time+.000001<g[1])
    el('Beat').textContent='和弦估计 '+(chord?.[2]||'—')+'　'+(group&&group[0]+group[1]>time&&!drum?group[2].map(r=>noteName(r[2])).join(' · '):'')
   }
   const noteName=n=>['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][n%12]+(Math.floor(n/12)-1)
@@ -818,23 +1115,49 @@
    if(editing)el('Edit').click()
    pageView=use;syncView()
   }
+  let previousSpan,previousScroll
+  function stand(on){
+   if(on&&el('Page').hidden)return
+   if(on){
+    previousSpan=el('Span').value;previousScroll=d.scrollTop
+    el('Span').value='8'
+   }else el('Span').value=previousSpan||'2'
+   d.classList.toggle('stand',on)
+   el('Stand').setAttribute('aria-pressed',String(on))
+   el('Stand').textContent=on?'退出全窗':'全窗看谱'
+   d.scrollTop=on?0:previousScroll||0
+   measure=-1;lastDraw=-1
+   if(tracks.length)draw(audioAt(),true)
+   if(on)el('Paper').focus({preventScroll:true})
+   else el('Stand').focus({preventScroll:true})
+  }
+  el('Stand').onclick=()=>stand(!d.classList.contains('stand'))
   el('Sheet').onclick=()=>switchView(true)
   el('Roll').onclick=()=>switchView(false)
   el('Zoom').onchange=el('Span').onchange=el('Part').onchange=()=>{measure=-1}
   for(const [id,step] of [['Prev',-1],['Next',1]])el(id).onclick=()=>{
-   const bar=bars[measure+step];if(bar)seek(bar.start+.00001)
+   const bar=bars[measure+step];if(bar)jumpTo(bar.start+.00001)
   }
   el('Ink').onclick=e=>{
-   const box=el('Ink').getBoundingClientRect(),x=e.clientX-box.left,y=e.clientY-box.top
-   const hits=anchors.filter(a=>y>=a[2]&&y<a[2]+a[3])
-   if(hits.length)seek(hits.reduce((a,b)=>Math.abs(b[1]-x)<Math.abs(a[1]-x)?b:a)[0])
+   const block=e.target.closest('[data-measure]')
+   if(!block?.pts?.length)return
+   const i=+block.dataset.measure-1
+   if(e.shiftKey||e.target.closest('.bandMeasure')){
+    const from=e.shiftKey&&A!==null?bars.findIndex(b=>barStart(b)===A):-1
+    loopBars(e.shiftKey?(from<0?measure:from):i,i)
+    el('Paper').focus({preventScroll:true})
+    return
+   }
+   const x=(e.clientX-block.getBoundingClientRect().left)/block.scale
+   const hits=block.pts.filter(([t])=>t<block.stop)
+   if(hits.length)jumpTo(hits.reduce((a,b)=>Math.abs(b[1]-x)<Math.abs(a[1]-x)?b:a)[0])
   }
   function profile(key){
    const [,clef,shift]=profiles[+el('Part').value]
    return tuning(key)?{strings:tuning(key).length,clef:key==='bass'?'bass':'treble',shift:12}:key==='drums'?{clef:'percussion',shift:0}:{clef,shift}
   }
   const chartChords=()=>el('Harmony').checked?levelsDB.chords:null
-  el('Harmony').onchange=()=>{layoutKey='';draw(tracks[0].media.currentTime,true)}
+  el('Harmony').onchange=()=>{layoutKey='';draw(audioAt(),true)}
   el('XML').onclick=()=>{
    const key=keyNow()
    try{
@@ -842,6 +1165,21 @@
     const url=URL.createObjectURL(new Blob([xml],{type:'application/vnd.recordare.musicxml+xml'}))
     save(url,trackName(key)+'.musicxml');setTimeout(()=>URL.revokeObjectURL(url),60000)
    }catch{fail(Error('无法导出，请核对拍号和音符'))}
+  }
+  el('ScoreXML').onclick=()=>{
+   const parts=[]
+   for(const key of visible){
+    if(!metaNotes[key]?.length||inactive(key)||key==='pad'&&visible.has('synth'))continue
+    const part=key===keyNow()?profile(key):tuning(key)||key==='drums'?profile(key):{clef:key==='piano'||key==='synth'?'grand':'treble',shift:0}
+    parts.push({key,profile:part,rows:metaNotes[key],tune:tuning(key)})
+   }
+   if(!parts.length)return fail(Error('没有可导出的声部'))
+   try{
+    const xml=window.EchoNotation.ensemble(bars,parts,chartChords())
+    const url=URL.createObjectURL(new Blob([xml],{type:'application/vnd.recordare.musicxml+xml'}))
+    save(url,'EchoParty-'+parts.length+'声部.musicxml')
+    setTimeout(()=>URL.revokeObjectURL(url),60000)
+   }catch{fail(Error('总谱导出失败，请核对拍号和声部'))}
   }
   function drawPage(time){
    const key=keyNow(),tab=tuning(key),drum=key==='drums',paper=el('Paper'),ink=el('Ink')
@@ -857,54 +1195,75 @@
    }
    const i=Math.max(0,bars.findLastIndex(b=>b.start<=time+.000001)),bar=bars[i]
    if(!bar||!paper.clientWidth)return
-   const cols=paper.clientWidth>=1040?Math.min(2,+el('Span').value):1
-   const size=cols*(el('Span').value==='4'?2:1)
-   const first=i-i%size
-   const id=[key,paper.clientWidth,el('Part').value,first,size].join('-')
+   const expanded=d.classList.contains('stand'),span=+el('Span').value
+   const cols=expanded&&span>=4?Math.min(3,Math.max(1,Math.floor(paper.clientWidth/485))):paper.clientWidth>=1040?Math.min(2,span):1
+   const size=cols*Math.max(1,span/2)
+   // Keep one line of overlap in the stand so the next row is already
+   // readable when the current one begins, even at a page boundary.
+   const step=expanded&&size>cols?size-cols:size
+   const first=Math.min(i-i%step,Math.ceil(Math.max(0,bars.length-size)/step)*step)
+   const id=[key,paper.clientWidth,lastHeight,el('Part').value,first,size].join('-')
    if(measure!==i||layoutKey!==id){
     el('Jump').max=bars.length;if(document.activeElement!==el('Jump'))el('Jump').value=i+1
     el('PageNo').textContent='第 '+(i+1)+' / '+bars.length+' 小节'
     el('Prev').disabled=i===0;el('Next').disabled=i===bars.length-1
    }
-   if(measure<0||layoutKey!==id){
+   const relayout=measure<0||layoutKey!==id
+   if(relayout){
     layoutKey=id;paper.scrollTop=paper.scrollLeft=0;ink.replaceChildren();anchors=[]
     const part=profile(key)
     el('XML').disabled=!metaNotes[key].length
-    el('NoteHelp').textContent=!metaNotes[key].length?'未检出稳定音符，可切换音轨或校谱':(extra.includes(key)?'混合声部估计 · ':'')+(part.shift?'记谱高 '+part.shift+' 半音 · ':'')+'十六分音符量化 · 点击定位'
+    el('NoteHelp').textContent=!metaNotes[key].length?'未检出稳定音符，可切换音轨或校谱':(extra.includes(key)?'混合声部估计 · ':'')+(part.shift?'记谱高 '+part.shift+' 半音 · ':'')+'十六分音符量化 · 点音符定位，点小节号循环，Shift 点选结束小节'
     try{
      let offset=0
      ink.style.display='grid';ink.style.gridTemplateColumns='repeat('+Math.min(cols,bars.length-first)+', max-content)'
      const visible=bars.slice(first,first+size)
+     const cellWidth=Math.floor(paper.clientWidth/Math.min(cols,visible.length))
+     const zoom=+el('Zoom').value,hint=window.EchoNotation.rowHeight(part,key,chartChords())
+     const wholeRows=Math.max(1,Math.floor(lastHeight/(hint+1)+.16))
+     // Adjust engraving width before scaling. Short landscape windows must
+     // keep the bottom string visible while using the full horizontal space.
+     const fit=expanded&&zoom===1?Math.min(1,Math.max(.55,(lastHeight/wholeRows-2)/hint)):1
      for(const [j,unit] of visible.entries()){
-      const block=document.createElement('div');ink.append(block)
-      const pts=window.EchoNotation.render(block,unit,metaNotes[key],part,key,Math.floor(paper.clientWidth/Math.min(cols,visible.length)),first+j+1,chartChords())
+      const block=document.createElement('div');block.dataset.measure=String(first+j+1);ink.append(block)
+      const pts=window.EchoNotation.render(block,unit,metaNotes[key],part,key,Math.floor(cellWidth/fit),first+j+1,chartChords())
       const svg=block.querySelector('svg'),w=parseFloat(svg.getAttribute('width')),h=parseFloat(svg.getAttribute('height'))
-      const scale=+el('Zoom').value*Math.max(.72,Math.min(1,Math.floor(paper.clientWidth/Math.min(cols,visible.length))/w))
+      const scale=zoom*Math.min(fit,Math.max(.72,cellWidth/w))
       svg.setAttribute('viewBox','0 0 '+w+' '+h)
       block.scale=scale;svg.style.width=w*scale+'px';svg.style.height=h*scale+'px'
       block.pts=pts;block.stop=unit.stop
+      const tag=document.createElement('button')
+      tag.type='button';tag.className='bandMeasure';tag.dataset.index=String(first+j)
+      tag.textContent=String(first+j+1)
+      tag.title='循环第 '+tag.textContent+' 小节 · 按住 Shift 点选结束小节'
+      tag.setAttribute('aria-label',tag.title);block.append(tag)
      }
      const rect=ink.getBoundingClientRect()
-     for(const [j,block] of [...ink.children].entries()){
+     for(const block of ink.children){
       const box=block.getBoundingClientRect()
       offset=box.left-rect.left
-      for(const [sec,x] of block.pts)if(sec<block.stop||j%cols===cols-1||j===visible.length-1)
+      for(const [sec,x] of block.pts)
        anchors.push([Math.min(block.stop,sec),offset+x*block.scale,box.top-rect.top,box.height])
      }
     }catch(e){measure=i;anchors=[];console.error('notation',e);ink.textContent='本小节无法排版，请切换滚动练习核对音符。';return}
    }
+   const moved=measure!==i
    measure=i
+   if(moved||relayout){
+    reflectLoop()
+    for(const [n,b] of [...ink.children].entries())b.classList.toggle('now',n===i-first)
+   }
    if(!anchors.length)return
-   const j=Math.max(0,anchors.findLastIndex(a=>a[0]<=time)),[a,x,top,height]=anchors[j],[b,y]=anchors[j+1]||[a+1,x]
-   const pos=x+Math.max(0,Math.min(1,(time-a)/(b-a)))*(y-x)
+   const j=Math.max(0,anchors.findLastIndex(a=>a[0]<=time+.000001)),[a,x,top,height]=anchors[j],[b,y]=anchors[j+1]||[a+1,x]
+   const pos=b>a&&anchors[j+1]?.[2]===top?x+Math.max(0,Math.min(1,(time-a)/(b-a)))*(y-x):x
    const inset=chartChords()?.length?height*.15:height*.07
    el('Cursor').style.top=top+inset+'px'
    el('Cursor').style.height=height*.93-inset+'px'
-   if((time!==lastDraw||run)&&(top<paper.scrollTop-1||top+height>paper.scrollTop+paper.clientHeight+1))paper.scrollTop=top
+   if((relayout||time!==lastDraw||run)&&(top<paper.scrollTop-1||top+height>paper.scrollTop+paper.clientHeight+1))paper.scrollTop=top
    el('Cursor').style.transform='translateX('+pos+'px)'
-   if((run||time!==lastDraw)&&(pos>paper.scrollLeft+paper.clientWidth-36||pos<paper.scrollLeft))paper.scrollLeft=pos-paper.clientWidth*.25
+   if((relayout||run||time!==lastDraw)&&(pos>paper.scrollLeft+paper.clientWidth-36||pos<paper.scrollLeft))paper.scrollLeft=pos-paper.clientWidth*.25
    lastDraw=time
-   const chord=levelsDB.chords?.find(g=>time>=g[0]&&time<g[1])
+   const chord=levelsDB.chords?.find(g=>time+.000001>=g[0]&&time+.000001<g[1])
    el('Beat').textContent='和弦估计 '+(chord?.[2]||'—')
    el('Position').textContent=''
   }
@@ -1015,7 +1374,7 @@
   function redrawEdits(key,rows){
    unfiltered[key]=rows
    selectNotes(key);clearEditor();refreshCount()
-   resetCoach(tracks[0].media.currentTime)
+   resetCoach(audioAt())
    dirty=true;el('Error').textContent=''
    el('Undo').disabled=!undo.length;el('Redo').disabled=!redo.length
    el('ProjectState').textContent='谱面有改动 · 请保存工程'
@@ -1069,7 +1428,7 @@
    const parts=Object.keys(stems).map(k=>assets[k])
    if(assets.video)parts.push(assets.video)
    const snapshot={title:el('Name').textContent,db:levelsDB,notes:unfiltered,changes,bpm,auto,A,B,splitMode,tally,
-    time:tracks[0].media.currentTime,key:keyNow(),settings:['Rate','Scale','Detail','Lag'].map(id=>el(id).value),
+    time:audioAt(),key:keyNow(),settings:['Rate','Scale','Detail','Lag'].map(id=>el(id).value),
     mixer:tracks.map(t=>[t.media.volume,t.solo,t.mute]),sizes:parts.map(b=>b.size)}
    const data=new TextEncoder().encode(JSON.stringify(snapshot)),header=new DataView(new ArrayBuffer(4))
    if(data.length>32000000)return fail(Error('谱面数据超过工程上限，请分段保存'))
@@ -1092,7 +1451,7 @@
    const num=(n,max=601)=>Number.isFinite(n)&&n>=0&&n<=max
    const names=Object.keys(originalStems)
    if(p.db?.extendedMix)names.push('harmony','strings','synth')
-   check(Array.isArray(p.sizes)&&[names.length,names.length+1].includes(p.sizes.length)&&p.sizes.every(n=>Number.isSafeInteger(n)&&n>40&&n<=180000000))
+   check(Array.isArray(p.sizes)&&[names.length,names.length+1].includes(p.sizes.length)&&p.sizes.every((n,i)=>Number.isSafeInteger(n)&&n>40&&n<=(i===names.length?300000000:180000000)))
    check(p.sizes.reduce((a,b)=>a+b,pos)===src.size)
    check(typeof p.title==='string'&&scoreKeys.includes(p.key)&&num(p.time)&&num(p.bpm,320))
    check((p.A===null||num(p.A))&&(p.B===null||num(p.B)&&p.B>(p.A||0)))
@@ -1129,6 +1488,7 @@
    el('Error').textContent=''
    busy=true
    try{
+    retrySource=null;alternatives()
     const p=await readProject(src)
     if(closed)return
     Object.assign(levelsDB,{extendedMix:false,guitars:null,dual:false,tuning:null,fusion:null,rawBpm:null},p.db)
@@ -1148,8 +1508,7 @@
     el('Rate').onchange();if(visible.has(p.key))el('Instrument').value=p.key;el('Detail').onchange()
     changes.push(...p.changes);renderMarks();auto=!!p.auto;changeBpm(p.bpm)
     A=p.A;B=p.B
-    if(A!==null)el('A').textContent='A '+A.toFixed(1)
-    if(B!==null)el('B').textContent='B '+B.toFixed(1)
+    reflectLoop()
     seek(p.time);tally=p.tally;restored=true
     el('Feedback').textContent='上次练习 · 命中 '+tally.hit+'　部分 '+tally.partial+'　错音 '+tally.wrong+'　漏音 '+tally.miss
     el('ProjectState').textContent='已打开本地工程'
@@ -1166,7 +1525,10 @@
    stems.left=roleMode?'主音吉他':'吉他 · 左侧'
    stems.right=roleMode?'节奏吉他':'吉他 · 右侧'
    for(const k of ['left','right'])el('Instrument').querySelector('[value="'+k+'"]').textContent=stems[k]+' TAB'
-   await Promise.all(Object.keys(stems).map(add))
+   const loadedTracks=await Promise.allSettled(Object.keys(stems).map(add))
+   if(closed)return
+   const failed=loadedTracks.find(row=>row.status==='rejected')
+   if(failed)throw failed.reason
    tracks.sort((a,b)=>Object.keys(stems).indexOf(a.key)-Object.keys(stems).indexOf(b.key))
    el('Tracks').replaceChildren(...tracks.map(t=>t.row))
    el('ProjectSave').textContent='保存工程 · '+Math.ceil(Object.values(assets).reduce((a,b)=>a+b.size,0)/1048576)+' MB'
@@ -1242,13 +1604,15 @@
    rowsVisible()
    levels()
   }
-  el('Jump').onchange=()=>{const b=bars[el('Jump').valueAsNumber-1];if(b)seek(b.start+.00001);else el('Jump').value=measure+1}
+  el('Jump').onchange=()=>{const b=bars[el('Jump').valueAsNumber-1];if(b)jumpTo(b.start+.00001);else el('Jump').value=measure+1}
   el('Jump').onkeydown=e=>{if(e.key==='Enter')e.target.blur()}
   d.classList.add('reading')
   el('Focus').onclick=()=>el('Focus').setAttribute('aria-pressed',d.classList.toggle('reading'))
   d.addEventListener('keydown',e=>{
-   if(!loaded||editing||e.target.matches('input,select,textarea')||e.altKey||e.ctrlKey||e.metaKey)return
-   if(e.code==='Space'&&!e.target.matches('button')){e.preventDefault();el('Play').click()}
+   if(!loaded||!tracks.length||!el('Intro').hidden||editing||e.target.matches('input,select,textarea')||e.altKey||e.ctrlKey||e.metaKey)return
+   if(!el('Page').hidden&&e.code==='KeyF'&&!e.repeat){e.preventDefault();el('Stand').click()}
+   if(!el('Page').hidden&&e.code==='KeyL'&&!e.repeat){e.preventDefault();el('LoopBar').click()}
+   if(e.code==='Space'&&!e.target.matches('button')){e.preventDefault();if(!e.repeat)el('Play').click()}
    if(!el('Page').hidden&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();el(e.key==='ArrowLeft'?'Prev':'Next').click()}
   })
   const currentTrack=()=>tracks.find(t=>t.key===keyNow())
@@ -1270,26 +1634,27 @@
   }
   function ready(){
    const main=tracks[0].media,bar=el('Seek')
+   const header=d.querySelector('.bandHead')
+   header.insertBefore(d.querySelector('.bandProjectBar'),header.lastElementChild)
    options=[...el('Instrument').options].filter(o=>!o.hidden)
    detected=detectParts();filterParts()
    el('Space').textContent=levelsDB.guitars?.mode==='roles'?'主音 / 节奏为估计，齐奏和失真段可能串音':'吉他偏侧能量 '+Math.round(levelsDB.stereo*100)+'%'+(levelsDB.stereo<.1?' · 左右相似，建议合并':'')
    changeBpm(levelsDB.bpm);refreshCount()
    engine.then(()=>{if(!closed){loaded=true;syncView()}}).catch(()=>{pageView=false;syncView();fail(Error('标准谱引擎未加载，请使用滚动练习'))})
    el('Intro').hidden=true;el('Mix').hidden=false;levels()
-   bar.max=main.duration;bar.oninput=()=>seek(+bar.value)
-   el('Rate').onchange=()=>{video.playbackRate=+el('Rate').value;tracks.forEach(t=>t.media.playbackRate=video.playbackRate)}
+   bar.max=main.duration;bar.oninput=()=>jumpTo(+bar.value);reflectLoop()
+   el('Rate').onchange=()=>{video.playbackRate=+el('Rate').value;tracks.forEach(t=>t.media.playbackRate=video.playbackRate);updateLoop()}
    el('Play').onclick=async()=>{
     if(run)return pause()
     if(editing)el('Edit').click()
     if(playing||stream)return fail(Error('请先暂停 KTV 并关麦'))
-    if(main.ended)seek(0)
-    if(!video.hidden)video.play().catch(()=>{video.hidden=true;fail(Error('此视频编码无法预览，继续播放分轨'))})
+    if(main.ended||B!==null&&main.currentTime>=B)seek(B===null?0:A||0)
     run=true;el('Play').textContent='暂停'
-    try{await Promise.all(tracks.map(t=>t.media.play()))}catch(e){pause();fail(e)}
+    await startStems()
    }
-   el('A').onclick=()=>{A=main.currentTime;B=null;el('A').textContent='A '+A.toFixed(1);el('B').textContent='设 B'}
-   el('B').onclick=()=>{if(main.currentTime<(A||0)+.3)return fail(Error('循环至少 0.3 秒'));B=main.currentTime;el('B').textContent='B '+B.toFixed(1);el('Error').textContent='';seek(A||0,true)}
-   el('Clear').onclick=()=>{A=B=null;el('A').textContent='设 A';el('B').textContent='设 B'}
+   el('A').onclick=()=>{A=audioAt();B=null;updateLoop()}
+   el('B').onclick=()=>{if(audioAt()<(A||0)+.3)return fail(Error('循环至少 0.3 秒'));B=audioAt();reflectLoop();el('Error').textContent='';seek(A||0)}
+   el('Clear').onclick=()=>{A=B=null;updateLoop()}
    el('Instrument').onchange=()=>{
     const follow=tracks.some(t=>t.solo)&&el('Solo').getAttribute('aria-pressed')==='true'
     showSolo();if(follow&&!currentTrack()){for(const t of tracks)t.solo=false;levels()}
@@ -1299,8 +1664,9 @@
     refreshCount()
     el('Txt').hidden=!tuning(key)
     el('Listen').disabled=key==='drums'
+    el('Listen').parentElement.hidden=key==='drums'
     if(key==='drums')stopCoach()
-    resetCoach(main.currentTime);draw(main.currentTime,true)
+    resetCoach(audioAt());draw(audioAt(),true)
    }
    el('Txt').onclick=()=>{
     const key=keyNow(),groups=tabs[key],strings=tuning(key)||[]
@@ -1323,76 +1689,171 @@
     urls.push(url);save(url,trackName(key)+'.mid')
    }
    el('Instrument').onchange()
-   const animate=()=>{if(closed)return;if(d.open)draw(main.currentTime);drawId=requestAnimationFrame(animate)}
+   const animate=()=>{
+    if(closed)return
+    if(d.open){playClicks(main);draw(audioAt())}
+    drawId=requestAnimationFrame(animate)
+   }
    animate()
    timer=setInterval(()=>{
     if(playing||stream){if(run)pause();if(inputStream)stopCoach()}
-    if(run&&B!==null&&main.currentTime>=B){seek(A||0,true);if(main.paused)tracks.forEach(t=>t.media.play().catch(pause))}
-    else if(main.ended)pause()
-    const at=main.currentTime
-    if(run&&!main.seeking)for(const t of tracks.slice(1))if(!t.media.seeking&&Math.abs(t.media.currentTime-at)>.045)t.media.currentTime=at
-    if(run&&!video.hidden&&!video.seeking&&Math.abs(video.currentTime-at)>.09)video.currentTime=at
-    bar.value=at;el('Time').textContent=fmt(at)+' / '+fmt(main.duration);draw(at)
+    if(loopLoading)return
+    if(!clockLoop&&run&&B!==null&&main.currentTime>=B){
+     seek(A||0,true)
+     if(main.paused||el('Seek').dataset.clock!=='media')startStems()
+    }else if(!clockLoop&&main.ended&&run)pause()
+    const at=audioAt()
+    if(document.hidden)playClicks(main)
+    if(run&&!clockLoop&&!main.seeking)for(const t of tracks.slice(1))if(!t.media.seeking&&Math.abs(t.media.currentTime-at)>.045)t.media.currentTime=at
+    if(run&&!video.hidden&&!video.seeking){
+     if(Math.abs(video.currentTime-at)>.09)video.currentTime=at
+     if(!clockLoop||clickCtx.currentTime>=clockLoop.begins)playVideo()
+    }
+    if(Math.abs(+bar.value-at)>.005)bar.value=at
+    const clock=fmt(at)+' / '+fmt(main.duration)
+    if(el('Time').textContent!==clock)el('Time').textContent=clock
+    // draw() is driven by requestAnimationFrame while the dialog is open.
    },40)
   }
-  let chosen
+  let chosen,retrySource
+  const lockSources=locked=>{
+   for(const id of ['Roles','GuitarCount','BassCount','Folder','Forget','Versions','Find','Current','ProjectOpen','Choose'])el(id).disabled=locked
+  }
+  function restoreIntro(){
+   if(d.classList.contains('stand'))stand(false)
+   pause();loopEngine?.clear()
+   for(const t of tracks.splice(0)){t.media.removeAttribute('src');t.media.load();t.row.remove()}
+   video.hidden=true;video.removeAttribute('src');video.load()
+   for(const url of urls.splice(0))URL.revokeObjectURL(url)
+   for(const k of Object.keys(assets))delete assets[k]
+   el('Mix').prepend(d.querySelector('.bandProjectBar'))
+   el('Intro').hidden=false;el('Mix').hidden=el('Progress').hidden=el('Steps').hidden=true
+   busy=false;lockSources(false)
+  }
+  function showSteps(stage){
+   const steps=el('Steps')
+   steps.hidden=false
+   if(steps.dataset.stage===String(stage))return
+   steps.dataset.stage=String(stage)
+   Array.from(steps.children).forEach((step,i)=>step.className=i<stage?'done':i===stage?'active':'')
+  }
+  function alternatives(choices=[]){
+   const list=el('Alternatives')
+   list.replaceChildren();list.hidden=!choices.length
+   let n=0
+   function append(){
+    const until=Math.min(n+6,choices.length)
+    for(;n<until;n++){
+     const {handle,album,file}=choices[n],b=document.createElement('button')
+     b.textContent=[handle.name,album,file&&(file.size/1e6).toFixed(1)+' MB'].filter(Boolean).join(' · ')
+     b.onclick=()=>{if(processing||busy)return;selectedFiles.set(item,handle);acquire()}
+     list.append(b)
+    }
+    if(n<choices.length){
+     const more=document.createElement('button');more.textContent='更多版本'
+     more.onclick=()=>{more.remove();append()};list.append(more)
+    }
+   }
+   append()
+  }
   el('File').onchange=()=>{
    const file=el('File').files[0]
+   el('File').value=''
    if(!file)return
    if(el('Choose').disabled){chosen=file;el('Selected').textContent=file.name;return}
    analyze(file)
   }
+  // OS drag-and-drop never supplies a local path to the room or its guests.
+  d.addEventListener('dragover',e=>{
+   if(!e.dataTransfer.types.includes('Files'))return
+   e.preventDefault()
+   e.dataTransfer.dropEffect=busy||processing?'none':'copy'
+   if(!busy&&!processing)d.classList.add('dropReady')
+  })
+  d.addEventListener('dragleave',e=>{if(!d.contains(e.relatedTarget))d.classList.remove('dropReady')})
+  d.addEventListener('drop',e=>{
+   e.preventDefault();e.stopPropagation();d.classList.remove('dropReady')
+   if(busy||processing)return
+   const files=e.dataTransfer.files
+   if(files.length!==1)return fail(Error('请一次拖入一个音频、MP4 或 .echoband 工程。'))
+   const project=/\.echoband$/i.test(files[0].name)
+   if(!project&&!/\.(mp3|flac|wav|m4a|mp4)$/i.test(files[0].name))return fail(Error('支持 WAV、FLAC、MP3、M4A、MP4 和 .echoband。'))
+   const field=el(project?'ProjectFile':'File')
+   field.files=files;field.onchange({target:field})
+  })
   if(pick)el('File').click()
   async function analyze(src){
    if(!src||busy||closed||processing)return
-   if(src.size>180000000)return fail(Error('文件超过 180 MB'))
+   if(!src.size||src.size>300000000)return fail(Error('音轨为空或超过 300 MB'))
+   retrySource=null;chosen=null;alternatives()
+   el('Selected').textContent=item?.title||src.name||'练习音轨'
+   showSteps(0);el('Progress').value=0;el('Hint').textContent='正在读取音轨…'
    if(src.type.startsWith('video/')||/\.mp4$/i.test(src.name||'')){
     assets.video=src;video.src=URL.createObjectURL(src);urls.push(video.src);video.muted=true;video.hidden=false
     video.onerror=()=>{video.hidden=true}
    }
    processing=true;el('Background').hidden=false;el('Exit').textContent='取消任务'
-   for(const id of ['Roles','GuitarCount','BassCount','Folder','Forget','Find','Current'])el(id).disabled=true
-   el('Retry').hidden=true;busy=true;el('ProjectOpen').disabled=true;el('Choose').disabled=true;el('Error').textContent=''
+   lockSources(true)
+   el('Retry').hidden=true;busy=true;el('Error').textContent=''
    el('Progress').hidden=false;el('Name').textContent=item?.title||src.name||'练习音轨'
    try{
     const data=new FormData();data.append('guitars',el('Roles').value);data.append('guitarCount',el('GuitarCount').value);data.append('bassCount',el('BassCount').value);data.append('audio',src)
-    job=(await (await call('start','POST',data)).json()).id
+    job=(await (await call('start','POST',data,abort.signal)).json()).id
     if(closed)return release()
     while(!closed){
-     const {progress,error,levels:db,engine,reason}=await (await call(job)).json()
+     const {progress,error,levels:db,engine,reason,pitchDone,pitchTotal,pitchRetry,pitchFallback}=await (await call(job,'GET',null,abort.signal)).json()
+     if(closed)return
+     showSteps(progress<5?0:progress<65?1:progress<94?2:3)
      if(error)throw Error(error)
      const processor=engine==='cuda'?'GPU':engine==='cpu'?({busy:'显卡繁忙 · 使用 CPU',slow:'显卡等待过久 · 已切到 CPU',retry:'显卡不可用 · 已切到 CPU'}[reason]||'CPU'):''
-     const phase=progress<5?'解码音频':progress<55?'六轨分离'+(processor?' · '+processor:' · 正在加载模型'):progress<60?'区分两把吉他':progress<65?'分析和声、弦乐与合成器':progress<94?'Basic Pitch 识别音符':progress<100?'融合音符与编排指法':'整理谱面'
+     const phase=progress<5?'解码音频':progress<55?'六轨分离'+(processor?' · '+processor:' · 正在加载模型'):progress<60?'区分两把吉他':progress<65?'分析和声、弦乐与合成器':progress<94?'识别音符'+(pitchTotal?' · '+pitchDone+'/'+pitchTotal+' 声部':'')+(pitchRetry?' · 串行重试':''):progress<100?(pitchFallback?'单模型分析与编排指法':'融合音符与编排指法'):'整理谱面'
      badge(progress+'%');el('Progress').value=progress;el('Hint').textContent=phase+'　'+progress+'%'
      if(progress===100){Object.assign(levelsDB,{extendedMix:false,guitars:null,dual:false,tuning:null,fusion:null,rawBpm:null},db);break}
      await wait(500)
     }
     if(closed)return
     await Promise.all(scoreKeys.map(async k=>{
-     unfiltered[k]=await (await call(job+'/'+k+'.tab.json')).json()
+     unfiltered[k]=await (await call(job+'/'+k+'.tab.json','GET',null,abort.signal)).json()
      selectNotes(k)
     }))
+    if(closed)return
     await mount()
-    badge('已完成')
-   }catch(e){fail(e);release();badge('处理失败');el('Hint').textContent='请返回 KTV 后重新进入练习室'}
+    // All media and notation are now resident as local blobs and parsed notes.
+    release()
+    if(!closed)badge('已完成')
+   }catch(e){
+    await release()
+    if(closed)return
+    restoreIntro();retrySource=src
+    fail(e);badge('待重试')
+    el('Retry').textContent='重试分析';el('Retry').hidden=false
+    el('Hint').textContent='已保留所选音轨，可直接重试或更换文件。'
+   }
    finally{processing=false;el('Background').hidden=true;el('Exit').textContent='返回 KTV　×'}
   }
   el('Folder').hidden=!window.showDirectoryPicker
   library('get',folderKey()).then(dir=>{if(dir)el('Forget').hidden=false}).catch(()=>{})
+  el('Versions').hidden=!hasVersions()
+  el('Versions').onclick=()=>{
+   forgetVersions();el('Versions').hidden=true
+   el('Hint').textContent='已清除本次的版本选择，下次遇到同名文件会重新询问。'
+  }
   el('Forget').onclick=async()=>{
-   await library('delete',folderKey());el('Forget').hidden=true;el('Hint').textContent='已断开曲库，原文件保留'
+   await library('delete',folderKey());forgetVersions();el('Versions').hidden=el('Forget').hidden=true;el('Hint').textContent='已断开曲库，原文件保留'
   }
   el('Folder').onclick=async()=>{
    try{
-    await connectLibrary();el('Forget').hidden=false
+    await connectLibrary();el('Forget').hidden=false;el('Versions').hidden=true
     el('Hint').textContent='已连接曲库 · 包含子目录，在线文件由同步盘按需下载'
     if(item&&!busy&&!el('Choose').disabled)await acquire()
    }catch(e){if(e.name!=='AbortError')el('Hint').textContent='无法连接目录，请选择本机音频'}
   }
-  el('Retry').onclick=()=>acquire(true)
+  el('Retry').onclick=()=>retrySource?analyze(retrySource):acquire(true)
   async function acquire(requestRead=false){
    if(processing||closed||busy)return
-   const controls=['Choose','Folder','ProjectOpen','Find','Forget']
+   retrySource=null;alternatives()
+   el('Retry').textContent='重新获取'
+   const controls=['Choose','Folder','ProjectOpen','Find','Forget','Versions','Current']
    const report=(text,pct)=>{
     if(closed)return
     el('Progress').hidden=pct==null
@@ -1403,7 +1864,7 @@
    processing=true;el('Background').hidden=false;el('Exit').textContent='取消任务'
    el('Retry').hidden=true;el('Error').textContent=''
    controls.forEach(k=>el(k).disabled=true)
-   report('正在匹配已授权曲库和当前缓存…')
+   showSteps(0);report('正在匹配已授权曲库和当前缓存…')
    let src
    try{
     if(requestRead){
@@ -1415,10 +1876,13 @@
     if(closed)return
     src=await resolve(item,abort.signal,report)
     if(!src)throw new TrackIssue('没有找到这版的完整音轨。只有在线播放信息时，请连接存放音频的本机或同步盘文件夹，连接后会自动继续。')
-    if(!src.size||src.size>180000000)throw new TrackIssue('音轨为空或超过 180 MB。')
+    if(!src.size||src.size>300000000)throw new TrackIssue('音轨为空或超过 300 MB。')
    }catch(e){
     if(closed)return
+    el('Steps').hidden=true
     report(e instanceof TrackIssue?e.message:'无法取回文件，请检查同步盘连接和读取权限后重试。')
+    if(e instanceof TrackIssue)alternatives(e.choices)
+    if(item&&(e instanceof TrackIssue||e.name==='NotFoundError'))selectedFiles.delete(item)
     el('Retry').hidden=false;badge('需处理')
     return
    }finally{
@@ -1444,7 +1908,7 @@
       return
      }
      if(st.available){
-      el('Current').disabled=el('Choose').disabled=false;el('Hint').textContent='MP4 / WAV / FLAC / MP3 · 10 分钟以内 · 180 MB'
+      el('Current').disabled=el('Choose').disabled=false;el('Hint').textContent='可拖入音频、MP4 或练习工程 · 音视频最长 10 分钟，最大 300 MB'
       if(chosen)await analyze(chosen)
       else if(item)await acquire()
       return

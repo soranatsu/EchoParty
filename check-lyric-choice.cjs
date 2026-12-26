@@ -12,7 +12,16 @@ const ready=require('./server')
    const errors=[]
    page.on('pageerror',e=>errors.push(e.message))
    await page.route('**/watch-info/**',r=>r.fulfill({json:{title:'角色MV「星降之海」',duration:251,author:'Test'}}))
-   await page.route('**/find?*',r=>r.fulfill({json:[{id:123,title:'星降之海',artist:'Test',duration:251}]}))
+   await page.route('**/find?*',async r=>{
+    const term=new URL(r.request().url()).searchParams.get('q')
+    if(term==='offline')return r.fulfill({status:503})
+    if(term==='slow')await new Promise(resolve=>setTimeout(resolve,420))
+    return r.fulfill({json:[
+     {id:124,title:'星降之海',artist:'Other',duration:251},
+     {id:125,title:'星降之海 (Live)',artist:'Test',duration:251},
+     {id:123,title:'星降之海',artist:'Test',duration:253},
+     {id:126,title:'星降之海',artist:'Test',duration:431}]})
+   })
    await page.route('**/lyrics/**',r=>r.fulfill({json:{lrc:'[00:05:10]Test line'}}))
    await page.route('**/watch-captions/**',r=>{captions++;return r.fulfill({json:{}})})
    await page.route('**/bili-audio/**',r=>{audio++;return r.fulfill({status:404})})
@@ -23,9 +32,18 @@ const ready=require('./server')
     await page.click('.songVideo .primary');await page.waitForSelector('#matches button')
     assert.equal(await page.inputValue('#matchTitle'),'星降之海')
     assert(await page.isDisabled('#confirmLyrics'))
+    assert.equal(await page.getAttribute('#matches button:first-child','data-lyric-id'),'123')
+    assert.equal(await page.textContent('#matches button:first-child .pickTime small'),'+2 s')
+    assert.equal(await page.textContent('[data-lyric-id="125"] .pickTime small'),'版本可能不同')
     assert(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth+1))
    }
-   await pick();await page.keyboard.press('Escape')
+   await pick()
+   await page.fill('#matchTitle','slow');await page.press('#matchTitle','Enter')
+   await page.fill('#matchTitle','offline');await page.press('#matchTitle','Enter')
+   await page.waitForFunction(()=>document.querySelector('#matches').textContent.includes('暂时无法搜索'))
+   await page.waitForTimeout(480)
+   assert.equal(await page.locator('#matches button').count(),0)
+   await page.keyboard.press('Escape')
    await pick();await page.click('#matches button');await page.waitForSelector('#confirmLyrics:enabled')
    assert(await page.evaluate(()=>a.lineup.length===1&&pending.size===0))
    assert.equal(audio,0)

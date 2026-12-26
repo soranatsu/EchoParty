@@ -50,7 +50,14 @@ node dev/bundle-bp.cjs
 
 人工评测可用 python desktop/score_compare.py take.echoband reference.csv left。CSV 列为 time（秒）和 midi（整数），须为同声部同时间范围。角色模式 left 为主音估计、right 为节奏估计。--offset 以秒为单位加到参考起音。匹配要求音高相同、起音相差不超过 50 ms，每个事件仅用一次。结果不评估音长、品位或演奏技巧。
 
-## 1.2.5 回归测试
+## 1.2.6 练习室和联机
+
+- 在「乐队练习室」搜索歌曲或视频，点「获取并分析」。可以先连接自己的音频或 MP4 文件夹。程序优先复用同一版本的完整音轨，在同步盘中只读取匹配项。目录包含不同版本时可手动指定，选择在本次运行中有效。在线播放地址无法代替完整文件。
+- Windows 上的音符识别按可用内存和处理器数分配至多四个工作线程。设置环境变量 `ECHO_PITCH_WORKERS=1` 可以强制串行识别。并行任务中断时，程序只重试尚未返回结果的声部。
+- 按 F 进入全窗读谱，点小节号循环，按住 Shift 点另一小节号连练整段。L 切换当前小节循环，左右键换小节。短循环在一个音频时钟下播放，超过 20 秒则使用流式播放器。节拍器和变速只作用于本机练习。
+- 在联机自检中查看房间往返和语音接收估计值。断续时听众可增加缓冲。开麦或轮到自己主唱时，额外缓冲自动停用。
+
+## 1.2.6 回归测试
 
 在源码根目录运行。需要 Node.js 24、Chrome 和带 libx264 的 FFmpeg。测试使用合成信号、测试图和内置练习曲，无需真实麦克风。网页离线测试通过 Miniflare 模拟 Cloudflare 的房间服务。
 
@@ -58,17 +65,28 @@ node dev/bundle-bp.cjs
 npm ci
 npm test
 node check-jitter.cjs
+node check-clock.cjs
+node check-relay-flow.cjs
+node check-seek-preview.cjs
 node check-relay-voice.js
 node check-audience.js
 node check-rejoin-desktop.cjs
 node check-practice-source.cjs
+node check-pick-library.cjs
+node check-loop.cjs
 node check-notation.cjs
+node check-lyric-choice.cjs
+node check-auto-words.js
+node check-narrow.cjs
+node check-release.cjs
+node check-update-public.cjs
 node website/build.cjs
 node website/web-build.cjs
 node check-guest-view.cjs
 npm install --no-save --package-lock=false miniflare@5
+node check-entry-flow.cjs
 node check-bridge-resume.cjs
-node check-rejoin-web.cjs
+node check-rejoin-web.cjs --silent
 node check-rejoin-web.cjs --direct
 ```
 

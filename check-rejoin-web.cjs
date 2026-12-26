@@ -30,10 +30,10 @@ const base='https://echoparty.pages.dev/',live=process.argv.includes('--live')
     await p.routeWebSocket(/web-(bridge|channel)/,sock=>{
      const W=require('ws'),w=new W(sock.url().replace(/^wss:.*?\/web-(bridge|channel)/,proxy),{origin:new URL(base).origin})
      p.socket=w
-     w.on('message',d=>sock.send(d.toString()))
+     w.on('message',d=>{if(!w.silent)sock.send(d.toString())})
      w.on('error',e=>console.log(e.name))
      w.on('close',code=>sock.close({code:code===1006?1011:code}).catch(()=>{}))
-     sock.onMessage(m=>w.readyState===1?w.send(m):w.once('open',()=>w.send(m)))
+     sock.onMessage(m=>{if(w.silent)return;w.readyState===1?w.send(m):w.once('open',()=>w.send(m))})
      sock.onClose((code)=>{if(code===4101)w.terminate();else w.close()})
     })
    }
@@ -144,6 +144,20 @@ const base='https://echoparty.pages.dev/',live=process.argv.includes('--live')
    assert.match(await h.innerText('#networkReadings'),/语音接收/)
    if(process.env.ECHO_TEST_UI)await h.locator('dialog[open]').first().screenshot({path:process.env.ECHO_TEST_UI+'panel.png'})
    await h.keyboard.press('Escape')
+   if(local&&process.argv.includes('--silent')){
+    phase='silent relay'
+    const before=Date.now()
+    g.socket.silent=true
+    await g.evaluate(()=>roomTime.ping())
+    await g.waitForFunction(()=>s.recovery?.state==='retry')
+    const detected=Date.now()-before
+    await g.waitForFunction(()=>s.connected&&s.recovery?.state==='online'&&playing)
+    await h.waitForFunction(()=>a.choir.length===1&&network.delay(a.choir[0])>0)
+    assert.deepEqual(await Promise.all([h,g].map(signature)),initial)
+    assert(detected<=12000)
+    console.log('Silent relay detected and restored ms',detected,Date.now()-before)
+    phase='guest singing'
+   }
    await drop(g,1200)
    await h.waitForFunction(()=>playing&&a.choir.length===1&&network.delay(a.choir[0])>0)
    if(JSON.stringify(initial)!==JSON.stringify(await Promise.all([h,g].map(signature))))throw Error('guest changed identity or queue')

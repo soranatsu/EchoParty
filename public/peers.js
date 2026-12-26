@@ -62,7 +62,14 @@ function createPeer(name,offer){
  ch.onmessage=({data:b})=>hall.shared.views[hall.shared.mode]?.mic(name,b)
  }else if(ch.label==='timing'){
   r.control=ch
-  ch.onmessage=({data})=>{if(peers.get(name)===r)hall.shared.quickControl?.(name,data)}
+  ch.onopen=()=>{
+   if(peers.get(name)!==r||name!==hall.shared.latest?.owner)return
+   roomTime.probe()
+   for(const delay of [230,640])setTimeout(()=>{if(r.control===ch&&peers.get(name)===r)roomTime.probe()},delay)
+  }
+  ch.onmessage=({data})=>{
+   if(peers.get(name)===r&&r.control===ch&&!roomTime.directMessage(name,ch,data))hall.shared.quickControl?.(name,data)
+  }
  }else if(ch.label==='file'){
  r.file=ch
  ch.onmessage=async({data})=>{

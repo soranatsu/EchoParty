@@ -14,6 +14,24 @@ const ready=require('./server')
    songTerm({title:'『4K·Hi-Res』《超时空辉夜姬》「星降之海（星降る海）」'})
   ]),['星降之海','星降之海'])
   assert.deepEqual(await p.evaluate(()=>parse('[00:01:10]A\n[00:13:125]B\n[00:21.50]C')),[[1.1,'A'],[13.125,'B'],[21.5,'C']])
+  const asked=[]
+  await p.route('**/find?*',r=>{
+   const q=new URL(r.request().url()).searchParams.get('q');asked.push(q)
+   return r.fulfill({json:q==='Wind'?[
+    {id:5,title:'Wind',artist:'Test group',duration:160},{id:5,title:'Wind',artist:'Test group',duration:160}]:[]})
+  })
+  assert.deepEqual(await p.evaluate(async()=>{
+   const video={title:'Uploader - Wind',artist:'Music source',duration:160}
+   const rows=await lyricCandidates(video,songTerm(video),false,true,new AbortController().signal)
+   return [songTerm({title:'Group - Wind',artist:'Group'}),...rows.map(r=>r.x.id)]
+  }),['Wind',5])
+  assert.deepEqual(asked,['Uploader - Wind','Wind'])
+  assert.deepEqual(await p.evaluate(async()=>{
+   const v={title:'Test group - Wind (Live)',artist:'Test group',duration:160}
+   const studio={title:'Wind',artist:'Test group',duration:160}
+   return [studio,{...studio,title:'Wind (Live)'}].map(x=>recordingEvidence(v,x,'Wind').mismatch)
+  }),[true,false])
+  await p.unroute('**/find?*')
   await p.route('**/find?*',r=>r.fulfill({json:[
     {id:1,title:'Demo song (Band ver.)',artist:'Band',duration:260},
     {id:2,title:'Demo song (Band ver.)',artist:'Band',duration:259},

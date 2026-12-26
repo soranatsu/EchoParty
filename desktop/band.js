@@ -53,11 +53,12 @@ module.exports=(app,remote,user)=>{
   if(!file)return r.sendStatus(404)
   r.sendFile(file,{cacheControl:false})
  })
- const upload=require('multer')({storage:require('multer').diskStorage({destination:(q,f,cb)=>cb(null,q.job.dir),filename:(q,f,cb)=>cb(null,'input')}),limits:{files:1,fields:3,fieldSize:16,fileSize:180000000}}).single('audio')
+ const upload=require('multer')({storage:require('multer').diskStorage({destination:(q,f,cb)=>cb(null,q.job.dir),filename:(q,f,cb)=>cb(null,'input')}),limits:{files:1,fields:3,fieldSize:16,fileSize:300000001}}).single('audio')
  function run(j,exe,args,input){
   return new Promise((ok,fail)=>{
    if(!jobs.has(j.id))return fail()
    let done=false
+   const stems=new Map()
    const p=j.child=spawn(exe,args,{windowsHide:true,env:{...process.env,EP_BAND:lab},stdio:[input?'pipe':'ignore','pipe','ignore']})
    if(input){
     p.stdin.on('error',()=>{})
@@ -69,9 +70,16 @@ module.exports=(app,remote,user)=>{
     if(route){j.engine=route[1];j.reason=route[2]}
     if(line==='LAYERS')j.percent=60
     const m=line.match(/^(\d+) \/ (\d+)$/)
-    if(m)j.percent=5+Math.floor(50*m[1]/m[2])
+    if(m&&+m[2]>0)j.percent=Math.max(j.percent,5+Math.min(50,Math.floor(50*m[1]/m[2])))
+    if(line==='BP_RETRY')j.pitchRetry=true
     const bp=line.match(/^BP (guitar|left|right|bass|harmony|strings|synth) (\d+)$/)
-    if(bp)j.percent=65+Math.floor(4*(['guitar','left','right','bass','harmony','strings','synth'].indexOf(bp[1])+(+bp[2])/100))
+    if(bp&&j.pitchTotal){
+     // Workers finish out of order. Retrying a stem must not reset its progress.
+     stems.set(bp[1],Math.min(100,Math.max(stems.get(bp[1])||0,+bp[2])))
+     const values=[...stems.values()]
+     j.pitchDone=values.filter(x=>x===100).length
+     j.percent=65+Math.floor(28*values.reduce((sum,x)=>sum+x,0)/(j.pitchTotal*100))
+    }
    })
    const end=code=>{if(done)return;done=true;clearTimeout(timer);j.child=null;code===0?ok():fail()}
    p.on('error',()=>end(1));p.on('close',end)
@@ -84,7 +92,9 @@ module.exports=(app,remote,user)=>{
   jobs.set(j.id,j)
   q.once('aborted',()=>clean(j))
   upload(q,r,async err=>{
+   if(!jobs.has(j.id))return
    if(err||!q.file){clean(j);return r.sendStatus(400)}
+   r.once('close',()=>{if(!r.writableFinished)clean(j)})
    r.json({id:j.id})
    const mix=path.join(j.dir,'mix.wav')
    try{
@@ -99,8 +109,10 @@ module.exports=(app,remote,user)=>{
     const stage=pass=>run(j,python,['-u',path.join(__dirname,'instrument_lab.py'),'--six',...(q.body?.guitarCount==='7'?['--seven']:[]),...(q.body?.bassCount==='5'?['--five']:[]),...(q.body?.guitars==='roles'?['--roles']:[]),'--pass-name',pass,mix,out])
     await stage('separate')
     j.percent=65
+    j.pitchDone=0
+    j.pitchTotal=4+['harmony','strings','synth'].filter(k=>fs.existsSync(path.join(out,k+'.wav'))).length
     try{await run(j,process.execPath,[path.join(__dirname,'bp','infer.cjs'),out])}
-    catch{if(!jobs.has(j.id))return}
+    catch{if(!jobs.has(j.id))return;j.pitchFallback=true}
     j.percent=94
     await stage('score')
     j.levels=JSON.parse(fs.readFileSync(path.join(j.dir,'out','levels.json'),'utf8'))
@@ -113,7 +125,7 @@ module.exports=(app,remote,user)=>{
   if(!j||j.owner!==user(q))return r.sendStatus(404)
   j.touch=Date.now();q.job=j;next()
  })
- app.get('/band/:id',(q,r)=>r.json({progress:q.job.percent,error:q.job.error,levels:q.job.levels,engine:q.job.engine,reason:q.job.reason}))
+ app.get('/band/:id',(q,r)=>r.json({progress:q.job.percent,error:q.job.error,levels:q.job.levels,engine:q.job.engine,reason:q.job.reason,pitchTotal:q.job.pitchTotal,pitchDone:q.job.pitchDone,pitchRetry:q.job.pitchRetry,pitchFallback:q.job.pitchFallback}))
  app.post('/band/:id/close',(q,r)=>{clean(q.job);r.sendStatus(204)})
  app.get('/band/:id/:file',(q,r)=>{
   if(q.job.percent!==100||!/^(guitar|left|right|bass|drums|other|vocals|piano|harmony|strings|synth|pad)\.(wav|mid|txt|tab\.json)$/.test(q.params.file))return r.sendStatus(404)

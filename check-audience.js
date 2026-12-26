@@ -78,7 +78,21 @@ const ready=require('./server')
   }
   await measure()
   await l.click('#status');await l.waitForSelector('#ensembleState')
-  if(process.env.ECHO_TEST_UI)await l.screenshot({path:'check-audience.png'});await l.keyboard.press('Escape')
+  if(process.env.ECHO_TEST_UI)await l.screenshot({path:'check-audience.png'})
+  if(!live){
+   await l.selectOption('#audienceReserve','750')
+   await l.waitForFunction(()=>audience.offset()>=.75&&Math.abs(pos()-music.currentTime-audience.offset())<.1)
+   assert.equal(await l.evaluate(()=>localStorage.audienceReserve),'750')
+   for(const page of [h,g])assert.equal(await page.evaluate(()=>audience.offset()),0)
+   await l.uncheck('#audienceSync')
+   await l.waitForFunction(()=>$('audienceReserve').disabled&&audience.offset()===0&&Math.abs(pos()-music.currentTime)<.1)
+   await l.check('#audienceSync')
+   await l.waitForFunction(()=>!$('audienceReserve').disabled&&audience.offset()>=.75)
+   await l.selectOption('#audienceReserve','0')
+   await l.waitForFunction(()=>audience.offset()<.7&&Math.abs(pos()-music.currentTime-audience.offset())<.1)
+   console.log('Listener-only reserve, disable, restore and auto controls OK')
+  }
+  await l.keyboard.press('Escape')
   if(!live){
    await l.evaluate(()=>{lag=[310,50];s.emit('voiceCodec',false)})
    await l.waitForFunction(()=>!voiceRelay.enabled())

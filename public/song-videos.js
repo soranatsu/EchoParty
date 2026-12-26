@@ -19,6 +19,7 @@ function songVideoSearch(box,query,{select,artist='',duration=0}={}){
  const ctrl=new AbortController(),signal=ctrl.signal
  box.searchAbort?.abort();box.searchAbort=ctrl
  const live=()=>box.isConnected&&dialog.open&&!signal.aborted
+ dialog.addEventListener('close',()=>{if(!dialog.open||!box.isConnected)ctrl.abort()},{once:true,signal})
  const original=query.trim()
  if(!original)return
  let page=0,items=[],more=false
@@ -75,18 +76,19 @@ function songVideoSearch(box,query,{select,artist='',duration=0}={}){
   load.disabled=true
   count.textContent=L('搜索中…','搜尋中…','検索中…','Searching…')
   try{
+   const stop=AbortSignal.any([signal,AbortSignal.timeout(16000)])
    const short=original.match(/https?:\/\/b23\.tv\/([a-zA-Z0-9]+)/)
-   const raw=short?(await (await fetch('/bili-short/'+short[1],{signal})).json()).url:original
+   const raw=short?(await (await fetch('/bili-short/'+short[1],{signal:stop})).json()).url:original
    if(!raw)throw Error()
    const bv=raw.match(/BV[\da-zA-Z]{10}/i)?.[0]?.replace(/^bv/i,'BV')
    const url=bv?'/watch-info/'+bv:'/watch-search?'+new URLSearchParams({q:(original+' '+artist).trim(),page:page+1})
-   const response=await fetch(url,{signal})
+   const response=await fetch(url,{signal:stop})
    if(!response.ok)throw Error()
    const result=await response.json()
    if(!live())return
    const rows=bv?[{bv,title:result.title||bv,...result}]:result.items
    const seen=new Set(items.map(x=>x.bv))
-   for(const item of rows)if(!seen.has(item.bv)){
+   for(const item of rows)if(item?.bv&&item.title&&!seen.has(item.bv)){
     seen.add(item.bv);item.rank=songRelevance(item,original,artist,duration);items.push(item)
    }
    page++;more=!!result.more;draw(page>1)

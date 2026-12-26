@@ -44,6 +44,20 @@ def frames(samples,rate,piano=False,contours=None,low=40,envelopes=None):
     z=np.abs(np.fft.rfft(waves*np.hanning(win),n=8192))
     keys=np.arange(32,97) if piano else np.arange(low,89)
     bins=440*2**((keys-69)/12)*8192/11025
+    # Select a resolved fundamental inside each semitone, not a single FFT
+    # bin. At the top of the fretboard a modest detuning spans several bins.
+    ix=np.arange(len(z))[:,None]
+    radius=np.ceil(bins*(2**(.5/12)-1)).astype(int)
+    shift=np.arange(-radius.max(),radius.max()+1)
+    candidates=np.rint(bins).astype(int)[:,None]+shift
+    neighborhood=z[:,candidates]
+    neighborhood[:,np.abs(shift)>radius[:,None]]=0
+    idx=np.argmax(neighborhood,axis=2)+candidates[:,0]
+    l,c,r=z[ix,idx-1],z[ix,idx],z[ix,idx+1]
+    center=idx+np.clip(.5*(r-l)/np.maximum(2*c-l-r,1e-9),-.5,.5)
+    offsets=12*np.log2(center/bins)
+    resolved=(c>=l)&(c>=r)&(np.abs(offsets)<=.50)&(c>=.055*z.max(axis=1,keepdims=True))
+    fundamental=np.where(resolved,c,0.)
     if contours is not None:
         # Track dominant peaks only. A pitch glide alone cannot distinguish a bend from a slide.
         a=z[:,60:850]
@@ -54,26 +68,24 @@ def frames(samples,rate,piano=False,contours=None,low=40,envelopes=None):
         pitches=69+12*np.log2(f*11025/8192/440)
         pitches[(c<.16)|(c<.28*np.linalg.norm(a,axis=1))]=np.nan
         # Follow each resolved fundamental locally for vibrato even in polyphony.
-        ix=np.arange(len(z))[:,None]
-        j=np.rint(bins).astype(int)[None,:]+np.arange(-3,4)[:,None]
-        j=j.T
-        idx=np.argmax(z[:,j],axis=2)+j[:,0]
-        l,c,r=z[ix,idx-1],z[ix,idx],z[ix,idx+1]
-        f=idx+np.clip(.5*(r-l)/np.maximum(2*c-l-r,1e-9),-.5,.5)
-        offsets=12*np.log2(f/bins)
-        offsets[(c<np.maximum(.16,.18*z.max(axis=1,keepdims=True)))|(c<l)|(c<r)|(np.abs(offsets)>.55)]=np.nan
+        offsets[fundamental<np.maximum(.16,.18*z.max(axis=1,keepdims=True))]=np.nan
         contours.extend(np.column_stack((pitches,offsets)))
     peak=maximum_filter1d(z,5,axis=1)
-    freq=np.rint(bins[:,None]*np.arange(1,5)).astype(int).clip(0,4096)
-    p=peak[:,freq]
+    freq=np.rint(center[:,:,None]*np.arange(1,5)).astype(int).clip(0,4096)
+    p=peak[np.arange(len(z))[:,None,None],freq]
+    p[:,:,0]=fundamental
     if envelopes is not None:
         # Attack measurements must precede the median filter and harmonic suppression.
         envelopes.extend(p[:,:,0])
     strength=p[:,:,0]+.32*p[:,:,1]+.15*p[:,:,2]+.08*p[:,:,3]
-    strength*=z[:,freq[:,0]]>=.90*p[:,:,0]
-    # Reject weak upper partials of a stronger lower note.
-    for step in (12,19,24):
-        strength[:,step:]=np.maximum(0,strength[:,step:]-.48*strength[:,:-step])
+    # An overtone without a distinct peak at f0 is not a new, lower note.
+    strength*=resolved
+    # Include fifth and sixth partials from saturated strings. Penalize
+    # peaks less when they are offset from a true integer multiple.
+    for multiple,step,amount in [(2,12,.46),(3,19,.41),(4,24,.37),(5,28,.30),(6,31,.25)]:
+        cents=np.abs(1200*np.log2(center[:,step:]/(multiple*center[:,:-step])))
+        penalty=amount*np.clip((36-cents)/18,.25,1.)
+        strength[:,step:]=np.maximum(0,strength[:,step:]-penalty*strength[:,:-step])
     # Relative local floor follows dynamics. Require energy above nearby leakage.
     floor=maximum_filter1d(strength.max(axis=1),size=21)
     strength=median_filter(strength,(3,1))
@@ -243,6 +255,10 @@ def rhythm(folder):
             period=6000/bpm
             phase=max(range(round(period)),key=lambda off:window[np.arange(off,len(window),period).astype(int)].mean())
     points,ticks=local_tempo(flux,bpm,phase/100)
+    if ticks:phase=ticks[0]*100
+    if points and abs(points[0][1]-bpm)>.08*bpm:
+        bpm=points[0][1]
+        if bpm not in aliases:aliases.append(bpm)
     return sorted(hits),dict(rawBpm=raw,aliases=aliases,meters=meter_candidates(flux+delta[0],ticks),tempo=points,beats=ticks,bpm=bpm,phase=round(phase/100,3),periodicity=round(confidence,3))
 
 def harmony(folder,beat):
@@ -272,6 +288,16 @@ def harmony(folder,beat):
                     m=bins[j]
                     l,c,r=amps[m-1,k],amps[m,k],amps[m+1,k]
                     center=m+np.clip(.5*(r-l)/np.maximum(2*c-l-r,1e-12),-.5,.5)
+                    # A strong third partial used to turn a single pitch
+                    # into a power chord. Compare peaks within this instrument
+                    # and frame, before folding octaves into the same class.
+                    if key!='bass':
+                        sub=np.zeros_like(c)
+                        for h in (3,5,7):
+                            f0=np.rint(center/h).astype(int)-bins[0]
+                            base=peaks[f0.clip(0,len(peaks)-1),k]
+                            np.maximum(sub,np.where(f0>=0,base,0.),out=sub)
+                        c=np.maximum(0.,c-.45*sub)
                     pc=np.rint(69+12*np.log2(center*11025/8192/440)).astype(int)%12
                     idx=np.searchsorted(edges[1:],t[k]+offset,side="right")
                     np.add.at(layer,(np.minimum(idx,len(layer)-1),pc),c**1.25)
@@ -288,8 +314,8 @@ def harmony(folder,beat):
         # Compression preserves quieter thirds when the root is doubled.
         # Only give a low-note vote if there is one clearly dominant bass class.
         strength=raw.max()
-        c=(raw/strength)**.72
-        c[raw<strength*.065]=0.
+        c=(raw/strength)**.54
+        c[raw<strength*.062]=0.
         low=int(np.argmax(bass[i]))
         confident=bass[i,low]>=max(.0001,.035*strength,.62*bass[i].sum())
         if confident:c[low]=max(c[low],.70)
@@ -299,6 +325,9 @@ def harmony(folder,beat):
             pitches=c[idx]
             if min(pitches)<.125:continue
             score=pitches.sum()/np.sqrt(len(idx))+.025*c[root]
+            # Small preference for explaining a resolved third or seventh
+            # instead of reducing the voicing to its loudest root and fifth.
+            score+=.024*(len(idx)-2)
             if confident and root==low:score+=.045
             label=labels[root]+suffix
             if confident and low!=root and low in idx:label+='/'+labels[low]
@@ -317,23 +346,57 @@ def local_tempo(flux,bpm,phase):
     from scipy.signal import correlate
     from scipy.ndimage import maximum_filter1d
     points=[];prior=6000/bpm
+    windows=[]
     for start in range(0,len(flux),200):
         s=flux[max(0,start-360):start+560]
         if len(s)<300:continue
         z=s-s.mean()
         ac=correlate(z,z,mode='full')[len(s)-1:]
-        lags=np.arange(23,min(110,len(s)//2))
-        val=(ac[lags]+.32*ac[2*lags])/max(ac[0],1e-9)
-        distance=np.abs(np.log2(lags/prior))
-        best=np.argmax(val-.28*distance-.33*(distance>.45))
-        lag=lags[best]
-        q=val[best]
-        denom=2*(2*ac[lag]-ac[lag-1]-ac[lag+1])
-        refined=lag+np.clip((ac[lag+1]-ac[lag-1])/denom,-.45,.45) if denom>1e-9 else lag
-        if q>.1:prior=float(refined)
-        points.append([start/100,round(6000/prior,1),round(max(0.,float(q)),3)])
+        lags=np.arange(27,min(110,(len(s)-2)//2))
+        # Test the local pulse itself as well as its multiples. A common
+        # subharmonic of two different tempi can win the whole-file vote.
+        ac/=max(ac[0],1e-9)
+        denom=2*(2*ac[lags]-ac[lags-1]-ac[lags+1])
+        periods=lags+np.where(denom>1e-9,np.clip((ac[lags+1]-ac[lags-1])/np.maximum(denom,1e-9),-.48,.48),0.)
+        peaks=maximum_filter1d(ac,3)
+        half=peaks[np.rint(periods/2).astype(int)]
+        second=peaks[np.rint(2*periods).astype(int)]
+        val=ac[lags]+.32*second
+        # Resolve half-time only with a clear subdivision and strong repeat.
+        reliable=(ac[lags]>.22)&(second>.20)&(half>np.maximum(.13,.35*ac[lags]))
+        rank=val+reliable*.12
+        slower=np.zeros_like(reliable)
+        for j in np.flatnonzero(reliable):
+            slower|=(np.abs(periods-2*periods[j])<1.8)&(val[j]>=.70*val)
+        rank[slower]-=.36
+        # Dynamic programming over overlapping windows avoids 1-2 stray
+        # half-time estimates at a tempo change. Sparse windows cannot vote
+        # for silence as a new pulse, so the neighbouring tempo carries over.
+        periods=np.clip(periods,6000/220,6000/55)
+        if val.max()<.1:rank[:]=0.
+        if windows:
+            prev=windows[-1]
+            dist=np.abs(np.log2(periods[:,None]/prev[1][None,:]))
+            cost=prev[3][None,:]-.72*dist-.29*(dist>.45)
+            link=cost.argmax(axis=1)
+            rank+=cost[np.arange(len(link)),link]
+        else:
+            rank-=.19*np.abs(np.log2(periods/prior))
+            link=None
+        windows.append((start,periods,val,rank,link))
+    if windows:
+        j=int(windows[-1][3].argmax())
+        for start,periods,val,_,link in reversed(windows):
+            points.append([start/100,round(6000/periods[j],1),round(max(0.,float(val[j])),3)])
+            if link is not None:j=int(link[j])
+        points.reverse()
     ticks=[];pos=phase*100
     env=maximum_filter1d(flux,3)
+    if points and abs(points[0][1]-bpm)>.08*bpm:
+        # A faster section later in the recording must not place the first beat.
+        step=6000/points[0][1]
+        first=env[:min(600,len(env))]
+        pos=max(range(round(step)),key=lambda off:first[np.arange(off,len(first),step).astype(int)].mean())
     while pos<len(flux):
         ticks.append(round(float(pos)/100,3))
         period=6000/(points[min(int(pos/200),len(points)-1)][1] if points else bpm)

@@ -161,6 +161,9 @@ dialog:has(.sortBili){width:min(94%,785px)}
 #lyricPick #matches .grow{min-width:0}
 #lyricPick #matches strong,#lyricPick #matches small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 #lyricPick #matches small{font-weight:400;color:#c7bfd9}
+#lyricPick #matches .pickTime{flex:none;text-align:right;font-variant-numeric:tabular-nums}
+#lyricPick #matches .pickTime small{font-size:12px;line-height:1.5}
+#lyricPick #matches .pickCheck .pickTime small{color:#ffd295}
 #pickPreview{white-space:pre-line;line-height:1.55;color:#ffda87;font-size:14px;max-height:4.65em;overflow:auto}
 #lyricPick .pickActions button{margin:0;padding:11px;flex:1 1 auto;font-size:14px}
 #lyricPick #pickLocal{background:transparent;color:#c7bfd9;font-size:13px;padding:5px}

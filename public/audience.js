@@ -3,6 +3,8 @@
 const audience=(()=>{
  const profiles=new Map()
  const limit=1.2
+ const reserveValues=[0,300,750]
+ let extra=reserveValues.includes(+localStorage.audienceReserve)?+localStorage.audienceReserve:0
  let target=0,holdUntil=0,timer=0,lastPlan=0,enabled=localStorage.audienceSync!=='off'
  const watching=()=>enabled&&hall.active()&&playing&&!!t&&!mine()&&!stream&&!a.choir?.includes(me)&&(!t.bv||videoBridge)
  const offset=()=>watching()?target:0
@@ -29,18 +31,24 @@ const audience=(()=>{
   let need=0
   for(const [name,device] of a.mics||[]){
    const p=profiles.get(name)
-   need=Math.max(need,p&&now-p.updated<5000?p.need:estimate(name,device))
+   need=Math.max(need,p&&now-p.updated<5000?required(p,now):estimate(name,device))
   }
   for(const [name,p] of profiles){
    if(!a.people.includes(name)||now-p.updated>5000){profiles.delete(name);continue}
-   if(now-p.updated<1200)need=Math.max(need,p.need)
+   if(now-p.updated<1200)need=Math.max(need,required(p,now))
   }
   // Rise quickly under real congestion. A small hysteresis and slow release
   // keep a single late datagram from making the accompaniment hunt for tempo.
-  need=Math.min(limit,need)
+  if(need)need=Math.min(limit,need+extra/1000)
   if(initial||need>target+.009)target=need
   else if(need<target-.025)target=Math.max(need,target-(target-need>.08 ? .072 : .036)*elapsed)
   else if(!need&&target<=.025)target=0
+ }
+ function required(p,now){
+  // Ignore a single stall. When the same route stalls repeatedly, keep a
+  // modest reserve across the bursts, then release it as the link recovers.
+  const margin=!extra&&p.until>now?p.reserve:0
+  return Math.min(limit,p.need+margin)
  }
  function begin(){
   clearTimeout(timer);timer=holdUntil=0
@@ -71,7 +79,22 @@ const audience=(()=>{
  function set(value){
   enabled=!!value;localStorage.audienceSync=enabled?'on':'off'
   if(!enabled)live()
-  else refresh()
+  else replan()
+ }
+ function replan(){
+  if(!watching())return
+  const previous=target
+  begin()
+  if(Math.abs(previous-target)<.008)return
+  flushVoices()
+  music.playbackRate=1
+  if(t.bv){if(videoBridge)driveVideo(clock(),true)}
+  else syncMusic(true)
+ }
+ function reserve(value){
+  if(!reserveValues.includes(value)||value===extra)return
+  extra=value;localStorage.audienceReserve=String(value)
+  replan()
  }
  // Compare the song position of this actual PCM block to the unshifted room
  // position on arrival. This includes the singer's own playback skew, input
@@ -84,6 +107,14 @@ const audience=(()=>{
   if(!p||now-p.updated>1500||p.direct!==direct){
    p={direct,ages:[],bucket:-Infinity,updated:now,computed:now,need:Math.min(limit,Math.max(.055,age+.028))}
    profiles.set(name,p)
+  }
+  const delay=age-p.need
+  if(!direct&&delay>.06&&now-p.updated>95){
+   if(now-p.stall<12000){
+    p.reserve=Math.min(.116,Math.max(p.reserve||0,delay+.012))
+    p.until=now+13000
+   }
+   p.stall=now
   }
   p.updated=now
   // One fresh observation per arrival interval. A stall can release 30 old
@@ -106,7 +137,7 @@ const audience=(()=>{
   if(!t.bv&&(music.seeking||music.readyState<2||music.paused&&!remaining()))return {drop:true}
   const rate=t.bv?1:music.playbackRate
   const wait=remaining()+(start-mediaClock())/rate
-  if(wait>limit+.22||wait<-.245)return {drop:true}
+  if(wait>limit+.22||wait<-.245)return {drop:true,expired:wait<-.245}
   return {wait,rate,profile:p}
  }
  function info(name){
@@ -114,5 +145,5 @@ const audience=(()=>{
   if(!watching()||!p||performance.now()-p.updated>1500)return null
   return p
  }
- return {begin,refresh,reset,remaining,live,observe,offset,clock,watching,info,set,plan,enabled:()=>enabled}
+ return {begin,refresh,reset,remaining,live,observe,offset,clock,watching,info,set,plan,enabled:()=>enabled,reserve,extra:()=>extra}
 })()

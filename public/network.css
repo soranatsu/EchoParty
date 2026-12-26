@@ -20,6 +20,9 @@ header button#status:hover{background:#71f1dd22}
 .linkUser dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:12px 0 0;gap:6px}
 .linkUser dd,.linkUser dt{margin:0;font-variant-numeric:tabular-nums;font-size:14px}
 .linkUser dt{color:#aaa1bd;font-size:12px;margin-bottom:4px}
+.audienceReserve{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;color:#d7d0ef;font-size:14px;margin:0 0 12px}
+#body #audienceReserve{width:auto;max-width:100%;padding:8px 12px;border:1px solid #ffffff24;border-radius:10px;background:#272337;font-size:14px;color:#91e5d7}
+#body #audienceReserve:disabled{opacity:.5}
 .audienceMode{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:0 0 14px;cursor:pointer;font-size:14px;color:#f4f0ff}
 #body #audienceSync{accent-color:#ec5198;width:18px;height:18px;margin:0}.audienceMode small{color:#91e5d7;margin-left:auto}
 .voiceTransit{white-space:normal;line-height:1.55;color:#95eee0;padding:0 12px 4px;font-variant-numeric:tabular-nums}
@@ -80,3 +83,46 @@ header button#status:hover{background:#71f1dd22}
 @media(max-width:400px){header:has(#ktv) #lang{max-width:69px}header:has(#ktv) .brand{display:none}#meta:has(#mvQuality:not([hidden])) #source{display:none}}
 
 #body .biliSession small,#filmSheet .biliSession small{white-space:normal;overflow:visible;line-height:1.6;max-height:none}
+/* The two latency readings need room even with four digits on a phone. */
+body>header :is(button,select){min-height:32px}
+body>header #status{flex:none}
+@media(max-width:660px){
+ body>header{padding-inline:8px;gap:5px}
+ body>header #status{width:max-content;margin-left:0;min-width:62px;max-width:100px;overflow:hidden;align-items:stretch}
+ body>header #status b{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:78px}
+ body>header :is(#account,#historyBtn,#toWatch){flex:none;width:34px;height:34px;margin:0;padding:0;justify-content:center}
+ body>header #toWatch svg{display:block;width:17px;height:17px}
+ body>header #lang{font-size:12px;min-height:34px;padding-inline:5px;max-width:78px;min-width:0}
+ body>header nav,body>header nav>*{white-space:nowrap;flex:none}
+ body>header #bandRoom{font-size:12px;padding:0 7px;height:34px;flex:none}
+ body>header .brand img{width:27px}
+ body>header:has(#ktv) #watchTab{white-space:nowrap}
+}
+@media(max-width:420px){
+ body>header{gap:4px;padding-inline:6px}
+ body>header:has(#ktv) .brand,body>header:has(#bandRoom) .brand{display:none}
+ body>header:has(#ktv) #watchTab svg{display:none}
+ body>header #status{padding-inline:4px;max-width:93px}
+ body>header #lang{width:68px}
+ body>header:has(#ktv) :is(#watchTab,#ktv){padding:8px;gap:4px;font-size:13px}
+ body>header:has(#ktv) nav{gap:2px}
+}
+@media(max-width:365px){
+ body>header{padding-inline:4px;gap:3px}
+ body>header :is(#account,#historyBtn,#toWatch){width:31px}
+ body>header #bandRoom{font-size:11px;padding:0 5px}
+ body>header #status{max-width:89px}
+ body>header:has(#ktv) #ktv svg{display:none}
+ body>header #lang{width:58px;appearance:none;text-align:center;padding-inline:2px}
+ #body:has(#networkReadings){margin-top:12px}
+ #body .linkUser{padding:10px}
+ #body .audienceMode{gap:4px}
+ #body #audienceReserve{font-size:13px}
+ body:has(#stage) #online span{display:none}
+}
+@media(max-height:630px){
+ dialog:has(#networkReadings){padding:14px 16px}
+ #body:has(#networkReadings){margin-top:12px;gap:8px}
+ #body .linkHelp{font-size:12px}
+ #networkReadings{max-height:none}
+}

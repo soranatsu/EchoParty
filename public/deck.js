@@ -1,12 +1,11 @@
 // Shared transport. A seek is committed once, on release, so a drag never reloads the MV.
-let dragging=false,seekTarget=null,seekTimer,deckReady=false
+let dragging=false,deckReady=false
 function seekTo(seconds){
  dragging=false
  if(!t?.duration||!can()||!s.connected)return
- seekTarget=Math.max(0,Math.min(t.duration-.05,seconds))
- clearTimeout(seekTimer)
- seekTimer=setTimeout(()=>{seekTarget=null},2200)
- control('seek',seekTarget)
+ if(!Number.isFinite(seconds))return
+ const target=seekPreview.begin(Math.max(0,Math.min(t.duration-.05,seconds)))
+ control('seek',target)
  wakeVideo()
 }
 function introTarget(plan){
@@ -16,8 +15,8 @@ function introTarget(plan){
 }
 function showPosition(clock,end,plan){
  const intro=$('skipIntro'),goal=introTarget(plan)
- if(intro)intro.hidden=goal==null||dragging||goal<=(seekTarget??clock)+.35
- const value=dragging?Number($('seek').value):seekTarget??clock
+ if(intro)intro.hidden=goal==null||dragging||goal<=(seekPreview.target??clock)+.35
+ const value=dragging?Number($('seek').value):seekPreview.target??clock
  const bar=$('seek')
  if(!dragging){
  if(Number(bar.max)!==(end||1))bar.max=end||1
@@ -30,7 +29,7 @@ function showPosition(clock,end,plan){
  bar.setAttribute('aria-valuetext',time(value)+' / '+time(end))
 }
 function resetDrag(){
- clearTimeout(seekTimer);dragging=false;seekTarget=null
+ dragging=false;seekPreview.clear()
 }
 function placeTransport(){
  const desktop=matchMedia('(min-width:851px)').matches&&!document.fullscreenElement&&!$('stage').classList.contains('theater')
@@ -64,15 +63,16 @@ function initDeck(){
  bar.onchange=()=>seekTo(Number(bar.value))
  bar.onpointercancel=bar.onblur=()=>{dragging=false}
  document.addEventListener('keydown',e=>{
- if(!t||!can()||e.altKey||e.metaKey||e.ctrlKey||dialog.open||e.target.closest('input,select,textarea,button,[contenteditable]'))return
+ if(e.defaultPrevented||!t||!can()||e.altKey||e.metaKey||e.ctrlKey||dialog.open||e.target.closest('dialog,input,select,textarea,button,[contenteditable]'))return
+ if(e.repeat&&e.code==='Space')return
  if(e.code==='Space'){e.preventDefault();$('play').click()}
- if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();seekTo((seekTarget??mediaClock())+(e.key==='ArrowRight'?5:-5))}
+ if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();seekTo((seekPreview.target??mediaClock())+(e.key==='ArrowRight'?5:-5))}
  })
  $('deck').innerHTML='<div id="transport"></div><div id="tools"><button id="mix"></button><button id="ears"></button><button id="changeMV"></button></div><div id="stemStatus" role="status"></div>'
  for(const [name,by,ic] of [['rewind',-5,'rewind'],['forward',5,'fast-forward']]){
  const b=document.createElement('button')
  b.id=name;b.innerHTML=icon(ic);b.title=(by>0?'+':'')+by+' s';b.setAttribute('aria-label',b.title)
- b.onclick=()=>seekTo((seekTarget??mediaClock())+by)
+ b.onclick=()=>seekTo((seekPreview.target??mediaClock())+by)
  if(by<0)$('elapsed').before(b);else $('duration').after(b)
  }
  $('reset').append(document.createElement('span'))

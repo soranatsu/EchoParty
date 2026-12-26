@@ -36,3 +36,5 @@
 #stage.film #line.dense{font-size:20px}
 #stage.film #line{overflow-wrap:anywhere}
 #stage #grade{font-variant-numeric:tabular-nums}
+/* Keep the skyline's sun round when the stage changes aspect ratio. */
+#stage #sky{width:100%;left:0;object-fit:cover;object-position:75% 36%}

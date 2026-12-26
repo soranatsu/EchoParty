@@ -1,0 +1,87 @@
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict')
+const site='https://example.test'
+async function lookup(){
+ const src=fs.readFileSync('website/site/_worker.js','utf8')
+ const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'))
+ const token='a'.repeat(48)
+ const real=global.fetch
+ try{
+  let calls=0,status=200,code=404,old=404
+  const env={BRIDGE:{fetch:async()=>new Response(null,{status:code})},WEB:{fetch:async()=>new Response(null,{status:old})},ROOM_ORIGIN:'https://echoparty-room-v1.example.workers.dev'}
+  global.fetch=async(url,init)=>{
+   calls++
+   assert.equal(String(url),env.ROOM_ORIGIN+'/lookup')
+   assert.deepEqual(init.headers,{origin:env.ROOM_ORIGIN,'x-echo':'join'})
+   assert.equal(init.method,'POST');assert.equal(init.body,'123456')
+   return new Response(JSON.stringify({go:token,extra:'ignored'}),{status})
+  }
+  const check=(origin=site,join='join')=>worker.fetch(new Request(site+'/web-channel/123456',{method:'POST',headers:{origin,'x-echo':join,cookie:'test=example',authorization:'test'}}),env)
+  assert.equal((await check('https://other.test')).status,403)
+  assert.equal((await check(site,'')).status,404)
+  code=200;assert.equal((await check()).headers.get('X-Echo-Route'),'bridge')
+  code=409;assert.equal((await check()).status,409)
+  code=404;old=200;assert.equal((await check()).status,200)
+  assert.equal(calls,0)
+  old=404
+  const hit=await check()
+  assert.equal(hit.headers.get('X-Echo-Route'),'desktop')
+  assert.deepEqual(await hit.json(),{go:token})
+  for(status of [404,429,503])assert.equal((await check()).status,status)
+  status=404;code=429;assert.equal((await check()).status,429)
+  assert.equal(calls,5)
+  console.log('Room lookup: web, reconnect, legacy, desktop, not found, quota and origin checks OK')
+ }finally{global.fetch=real}
+}
+function idle(){
+ let now=0,seq=0,socket,pings=0
+ const timers=new Map(),events={}
+ const parent={}
+ function tick(ms){
+  const until=now+ms
+  for(;;){
+   const soon=[...timers].filter(([,v])=>v.when<=until).sort((a,b)=>a[1].when-b[1].when)[0]
+   if(!soon)break
+   timers.delete(soon[0]);now=soon[1].when;soon[1].fn()
+  }
+  now=until
+ }
+ class WebSocket{
+  constructor(url){this.url=url;socket=this;this.readyState=1}
+  send(data){if(data==='ep:ping')pings++;this.last=data}
+  close(){this.readyState=3}
+  reply(data){this.onmessage({data})}
+ }
+ const addEventListener=(key,fn)=>events[key]=fn
+ const context={URLSearchParams,WebSocket,addEventListener,parent,window:parent,history:{replaceState(){}},navigator:{onLine:true},Date:{now:()=>now},
+  location:{host:'example.test',search:'?room=123456'},document:{addEventListener,createElement:()=>({remove(){}}),body:{append(){}}},
+  setTimeout(fn,ms){timers.set(++seq,{fn,when:now+ms});return seq},clearTimeout(id){timers.delete(id)}}
+ const api=vm.runInNewContext(fs.readFileSync('website/client.js','utf8').split('function io(){')[0]+'; webRoom.api',context)
+ const hello=JSON.stringify(['hello','demo','123456',false,'mock-ticket'])
+ socket.onopen();socket.reply(hello)
+ for(let i=1;i<=4;i++){tick(16000);assert.equal(pings,i);socket.reply('ep:pong')}
+ // Silently stop accepting frames at the remote end, with no TCP close event.
+ tick(16000+7501)
+ assert.equal(api.connected,false);assert.equal(api.recovery.state,'retry')
+ tick(1000);assert.match(socket.url,/resume=1/);assert(!socket.url.includes('mock-ticket'))
+ socket.onopen();assert.deepEqual(JSON.parse(socket.last),['resume','mock-ticket'])
+ socket.reply(hello);assert(api.connected)
+ tick(2000);events.online();events.pageshow({persisted:true});assert.equal(pings,6)
+ socket.reply('ep:pong');tick(7700);assert(api.connected)
+ console.log('Idle socket: four idle probes, half-open recovery, repeated wake, private seat restore OK')
+ // Losing a clock reply with a working bridge must leave the room intact.
+ let lost=0
+ api.timeout(3800).emit('syncPing',err=>{if(err)lost++})
+ tick(3800);assert.equal(pings,7);socket.reply('ep:pong')
+ tick(4700);assert(api.connected)
+ api.timeout(3800).emit('syncPing',err=>{if(err)lost++})
+ tick(2400);socket.reply('ep:pong');tick(1400)
+ assert.equal(pings,7);assert(api.connected)
+ // With a real half-open connection the probes time out within 8.3 s from the request.
+ api.timeout(3800).emit('syncPing',err=>{if(err)lost++})
+ tick(3800);assert.equal(pings,8)
+ tick(4499);assert(api.connected)
+ tick(2);assert(!api.connected);assert.equal(lost,3)
+ tick(1000);socket.onopen();socket.reply(hello);assert(api.connected)
+ console.log('Active room: delayed reply, concurrent voice traffic, 8300 ms silent failure, resumed original seat OK')
+}
+lookup().then(idle).catch(e=>{console.error(e.message);process.exitCode=1})

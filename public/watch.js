@@ -89,6 +89,12 @@ function controls(op,v){
   toast(pendingMovie?L('缓存完成后播放','快取完成後播放','保存後に再生','Play when ready'):L('已取消自动播放','已取消自動播放','自動再生を解除','Autoplay cancelled'))
   return
  }
+ if(op==='seek'){
+  if(!Number.isFinite(v))return
+  v=seekPreview.begin(Math.max(0,Math.min(a.film.duration||86400,v)))
+  updateClock()
+ }
+ if(op==='pause')v=seekPreview.target??v
  if(['pause','end','play'].includes(op))pendingMovie=null
  s.emit('screenControl',a.film.uid,op,v)
  wake()
@@ -145,7 +151,7 @@ window.addEventListener('message',e=>{
  if(playing&&d.ended&&owner())controls('end')
 })
 function release(){
- pendingMovie=null
+ pendingMovie=null;drag=false;seekPreview.clear()
  movie.pause();movie.removeAttribute('src');movie.load()
  if(objectUrl)URL.revokeObjectURL(objectUrl)
  objectUrl='';bridge=null;filmError='';blocked=false
@@ -199,13 +205,16 @@ function viewState(v){
  const command=changed||v.revision!==a?.revision
  roomTime.init(v.now)
  a=v;playing=!!a.start
+ if(!previous||!$('status').classList.contains('on'))network.paint()
  forceRejoin=false
  handlePeers();updateOnline()
  if(owner()&&a.film?.size&&!a.available&&localUid===a.film.uid&&localFile)s.emit('screenReady',localUid,true)
  if(changed)mount()
  else if(previous?.locked!==v.locked)filmOptions.close()
+ if(changed||!can()){drag=false;seekPreview.clear()}
+ else if(command)seekPreview.confirm(v.offset)
  if(command){
- drag=false;lastAction=performance.now();wake()
+ lastAction=performance.now();wake()
  if(!changed)align()
  if(!playing)blocked=false
  }
@@ -236,9 +245,11 @@ function updateClock(){
  if(!a)return
  let at=movieTime(),f=a.film
  captionLayer.tick(at)
- if(!drag)seek.value=f?.duration?at:0
+ if(!drag)seek.value=f?.duration?seekPreview.target??at:0
  seek.style.setProperty('--played',100*seek.value/seek.max+'%')
- $('elapsed').textContent=time(drag?+seek.value:at)
+ const preview=time(drag?+seek.value:seekPreview.target??at)
+ $('elapsed').textContent=preview
+ seek.setAttribute('aria-valuetext',preview+' / '+$('total').textContent)
  const unavailable=!s.connected||!a.available
  let msg=unavailable?L('等待连接','等待連線','再接続中','Reconnecting'):!f?L('可先邀请朋友或开麦聊天','可以先邀請朋友','招待・通話が可能です','Invite friends or start talking'):
  filmError||f.bv&&cacheMessage||blocked&&L('点击画面开启播放','點畫面開始','タップして再生','Tap to start')||
@@ -250,7 +261,7 @@ function updateClock(){
 }
 function correct(){
  const f=a?.film
- if(!s.connected||!f||!playing||!a.available||blocked||drag||performance.now()-lastAction<500)return
+ if(!s.connected||!f||!playing||!a.available||blocked||drag||seekPreview.target!=null||performance.now()-lastAction<500)return
  if(owner()){
  if(f.size&&movie.readyState>=1&&!movie.seeking||bridge&&performance.now()-bridge.now<700)
  s.volatile.emit('screenClock',f.uid,a.revision,movieTime(),roomTime.clock())
@@ -311,8 +322,8 @@ function initControls(){
  btn('switch','clapperboard',L('换片','換片','変更','Change'),choose)
  btn('startView','play',L('点击加入观看','撳一下加入','タップして参加','Tap to watch'),()=>{blocked=false;align();allowView()})
  $('bar').onpointerdown=wake
- $('prev').onclick=()=>controls('seek',pos()-10)
- $('next').onclick=()=>controls('seek',pos()+10)
+ $('prev').onclick=()=>controls('seek',(seekPreview.target??pos())-10)
+ $('next').onclick=()=>controls('seek',(seekPreview.target??pos())+10)
  $('prev').title='−10 s';$('next').title='+10 s'
  $('align').onclick=()=>{if(filmError)mount();else align();osd(L('重新同步','重新同步','再同期','Resync'))}
  $('align').title=L('重新同步','重新同步','再同期','Resync')
@@ -326,9 +337,10 @@ function initControls(){
  filmOptions.init();initZoom();document.addEventListener('fullscreenchange',paintFull);paintFull()
  screenBox.addEventListener('pointermove',wake);screenBox.addEventListener('pointerdown',wake)
  document.addEventListener('keydown',e=>{
- if(e.target.closest('input,button,select,textarea')||dialog.open)return
+ if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey||e.target.closest('dialog,input,button,select,textarea,[contenteditable]')||dialog.open)return
+ if(e.repeat&&e.code==='Space')return
  if(e.code==='Space'){e.preventDefault();togglePlay()}
- if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();controls('seek',pos()+(e.key==='ArrowLeft'?-10:10))}
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();controls('seek',(seekPreview.target??pos())+(e.key==='ArrowLeft'?-10:10))}
  if(e.key==='Escape')screenBox.classList.remove('theater')
  })
  $('chat').onsubmit=e=>{e.preventDefault();const text=$('message').value.trim();if(text)s.emit('chat',text);$('message').value=''}
@@ -349,7 +361,7 @@ async function initWatch(){
  s.emit('join',location.hash.slice(1),'watch',id=>{
  if(!id)return modal(L('邀请失效或房间已满','房間不可用','参加できません','Room unavailable'),'<a href="/watch.html">'+L('新建观影厅','新建觀影廳','新規作成','New room')+'</a>')
  history.replaceState(null,'','/watch.html#'+id)
- $('status').textContent=L('已连接','已連線','接続中','Online');$('status').className='on'
+ network.paint()
  setTimeout(calibrate,150)
  })
  })
@@ -357,12 +369,12 @@ async function initWatch(){
  if(!hall.child)s.on('signal',negotiate)
  s.on('screenClock',(uid,rev,at,when)=>{if(a?.film?.uid===uid&&a.revision===rev&&playing){a.offset=at;a.start=when}})
  s.on('disconnect',reason=>{
- forceRejoin=true;network.reset();voiceRelay.reset()
+ forceRejoin=true;drag=false;network.reset();voiceRelay.reset()
  if(reason==='io server disconnect'){
   stopTalk()
   if(hall.active()){for(const r of peers.values())r.pc.close();peers.clear()}
  }
- $('status').textContent=L('连接中断','斷線','切断','Offline');$('status').className=''
+ network.paint()
  if(externalGuest||reason==='io server disconnect'){playing=false;release();wake()}
  })
  hall.bind(viewState,()=>{

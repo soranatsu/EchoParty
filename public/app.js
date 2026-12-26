@@ -62,6 +62,7 @@ async function init(){
   const script=document.createElement('script');script.id='bandEntryScript';script.src='/band-room.js';document.head.append(script)
  }
  if(!u.external){
+ $('toWatch').title=L('观影厅','觀影廳','シアター','Cinema')
  $('toWatch').hidden=false;set('toWatch',label('film',L('观影厅','觀影廳','シアター','Cinema')),()=>switchHall('watch.html'))
  }
  initAccount();icons()
@@ -70,16 +71,16 @@ async function init(){
  if(!me){let response=await post('/auth',{mode:'guest',name:'Echo'});if(!response.ok)return account();me=(await response.json()).name}
  guide=u.guide||await get('/guide.json')
  hall.shared.welcome={...u,name:me,guide}
- s=hall.socket(externalGuest?{transports:['websocket','polling'],tryAllTransports:true}:{});voiceRelay.init(s);if(!hall.child)s.on('connect',()=>{roomTime.start();startRoom(location.hash.slice(1));$('status').textContent=L('已连接','已連線','接続中','Connected');$('status').className='on'})
- s.on('disconnect',reason=>{if(reason==='io server disconnect'){for(let r of peers.values())r.pc.close();peers.clear()}if(reason==='io server disconnect'){stopMic();if(externalGuest){playing=false;stopBacking();music.pause();mv.pause();$('video')?.remove()}}$('status').textContent=L('连接中断','斷線','切断','Offline');$('status').className=''})
+ s=hall.socket(externalGuest?{transports:['websocket','polling'],tryAllTransports:true}:{});voiceRelay.init(s);if(!hall.child)s.on('connect',()=>{roomTime.start();startRoom(location.hash.slice(1));network.paint()})
+ s.on('disconnect',reason=>{if(reason==='io server disconnect'){for(let r of peers.values())r.pc.close();peers.clear()}if(reason==='io server disconnect'){stopMic();if(externalGuest){playing=false;stopBacking();music.pause();mv.pause();$('video')?.remove()}}network.paint()})
  s.on('clock',(uid,seconds,revision,stamp)=>{if(playing&&t?.uid===uid&&!mine()&&(revision==null||revision===(t.revision||0))){base=seconds+roomTime.age(stamp);when=performance.now()}})
  s.on('withdrawn',uid=>reservations.get(uid)?.cancel(true))
  if(!hall.child)s.on('signal',negotiate)
  s.on('full',()=>toast(L('队列已满','隊列已滿','満員','Queue full')));s.on('voice',(id,b,p,at,who,stamp,mix)=>hear(id,b,p,at,who,24000,stamp,false,mix));s.on('done',songResult)
  initDeck()
  $('chat').onsubmit=e=>{e.preventDefault();s.emit('chat',$('message').value);$('message').value=''}
- $('play').onclick=()=>{unlock();control(playing?'pause':'play',playing?(audience.offset()?pos():mediaClock()):null)}
- $('skip').onclick=finish;$('reset').onclick=()=>{stats=[];control('reset')};$('volume').oninput=()=>{music.volume=+$('volume').value;if(videoBridge)driveVideo(mediaClock(),false)};music.volume=.65
+ $('play').onclick=()=>{unlock();control(playing?'pause':'play',playing?seekPreview.target??(audience.offset()?pos():mediaClock()):null)}
+ $('skip').onclick=finish;$('reset').onclick=()=>{resetDrag();stats=[];control('reset')};$('volume').oninput=()=>{music.volume=+$('volume').value;if(videoBridge)driveVideo(mediaClock(),false)};music.volume=.65
  $('device').onclick=settings;$('device').title=L('音频与歌词设置','聲音同歌詞','音声と歌詞','Audio and lyrics');$('mic').onclick=toggleMic;$('record').onclick=record
  $('full').onclick=toggleStage
  music.onended=()=>{if(mine()&&playing)finish()}
@@ -120,7 +121,9 @@ function parse(lrc){
 }
 function state(v,resume=false){
  unpackLineup(v);roomTime.init(v.now)
+ const wasConnecting=!a||!$('status').classList.contains('on')
  let old=t,was=playing;a=v;t=a.queue[0];playing=!!v.start;base=v.offset+(playing?(v.now-v.start)/1000+roomTime.age(v.now):0);when=performance.now()
+ if(wasConnecting)network.paint()
  let changed=t?.uid!==old?.uid||t?.file!==old?.file
  const jumped=!changed&&(t?.revision||0)!==(old?.revision||0),filmChanged=resume||changed||old?.biliMV!==t?.biliMV
  if(startWait&&(changed||jumped||playing||!a.autoStart)){
@@ -129,7 +132,9 @@ function state(v,resume=false){
  }
  if(changed||jumped||!playing||resume)audience.reset(!changed&&!resume)
  if(changed||jumped||was!==playing){voiceTiming.stop();voiceTiming.clearFrame(!changed&&!jumped&&base>0)}
- if(changed||jumped){resetDrag();flushVoices();trace=[];lastSample=-1;p=0;repairAt=performance.now()}
+ if(changed||resume||!can())resetDrag()
+ else if(jumped)seekPreview.confirm(v.offset)
+ if(changed||jumped){flushVoices();trace=[];lastSample=-1;p=0;repairAt=performance.now()}
  if(changed){guideShift=0;resetAuto();clearBacking();if($('stage').classList.contains('clean'))$('layers').click()}
  updateOnline();handlePeers()
  if(t?.demo){t.notes=guide;t.title=demoTitle}
@@ -224,17 +229,40 @@ function songbook(mode){document.body.classList.remove('showPanel')
   $('demo').onclick=()=>window.openPractice({demo:true,title:demoTitle,duration:40})
   dialog.addEventListener('close',()=>{if(!dialog.open)delete dialog.dataset.practice},{once:true})
  }
- const searchVideos=initBiliSearch()
- let request=0
- $('query').onsubmit=async e=>{
+ const searchVideos=initBiliSearch(),box=$('results'),input=$('q'),form=$('query')
+ const invalidate=()=>{box.searchAbort?.abort();box.replaceChildren()}
+ input.addEventListener('input',invalidate)
+ $('words').addEventListener('change',invalidate)
+ dialog.addEventListener('close',()=>{if(!dialog.open||!box.isConnected)invalidate()},{once:true})
+ form.onsubmit=async e=>{
  e.preventDefault()
- const sequence=++request,box=$('results')
+ const q=input.value.trim()
+ if(!q){invalidate();input.focus();return}
  if(searchVideos())return
- if(!/^\d+$/.test($('q').value.trim())&&playlistAddress($('q').value))return openLists(playlistAddress($('q').value))
- if(/BV[\da-z]{10}/i.test($('q').value)){songVideoSearch(box,$('q').value);return}
+ if(!/^\d+$/.test(q)&&playlistAddress(q))return openLists(playlistAddress(q))
+ if(/BV[\da-z]{10}|https?:\/\/b23\.tv\//i.test(q)){songVideoSearch(box,q);return}
+ const ctrl=box.searchAbort=new AbortController()
+ const live=()=>box.isConnected&&dialog.open&&!ctrl.signal.aborted&&input.value.trim()===q
  set('results','…')
- let results=await get('/find?q='+encodeURIComponent($('q').value)+'&lyric='+Number($('words').checked))
- if(!box.isConnected||!dialog.open||sequence!==request)return
+ let results
+ try{
+  const signal=AbortSignal.any([ctrl.signal,AbortSignal.timeout(15000)])
+  const response=await fetch('/find?q='+encodeURIComponent(q)+'&lyric='+Number($('words').checked),{signal})
+  if(!response.ok)throw Error()
+  results=await response.json()
+  if(!Array.isArray(results))throw Error()
+  results=results.filter(x=>x&&(x.id||x.bv)&&typeof x.title==='string')
+ }catch{
+  if(!live())return
+  box.textContent=L('网易云搜索暂不可用。','網易雲搜尋暫不可用。','NetEase 検索は利用できません。','NetEase search unavailable. ')
+  const retry=document.createElement('button');retry.type='button'
+  retry.textContent=L('重试','重試','再試行','Retry')
+  retry.onclick=()=>form.requestSubmit()
+  box.append(retry)
+  if(typeof webMusicFallback==='function')webMusicFallback(box,q)
+  return
+ }
+ if(!live())return
  set('results',results.map((x,i)=>'<div class="row"><div class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(songSource(x))+' · '+esc(x.artist)+' · '+time(x.duration||0)+'</small></div>'+(!x.bv?'<button class="pairMV" id="pair'+i+'">'+(x.mvid?'网易云 MV':L('配 MV','配 MV','MV 選択','Pair MV'))+'</button><button id="edit'+i+'" title="MV / LRC">'+icon('sliders-horizontal')+'</button>':'')+'<button id="choice'+i+'">'+icon('plus')+'</button></div>').join('')||'<p>'+L('试试歌名或完整 BV 号','試吓歌名','曲名か BV を確認','Try a title or BV')+'</p>')
  results.forEach((x,i)=>{window.addPractice?.($('choice'+i).parentElement,x);if($('pair'+i))$('pair'+i).onclick=()=>chooseNetMV(x);if($('edit'+i))$('edit'+i).onclick=()=>localSong(x);$('choice'+i).onclick=()=>{
  if(x.bv)return matchBili(x)
@@ -448,36 +476,47 @@ function matchBili(video){
  const root=$('lyricPick'),box=$('matches'),preview=$('pickPreview'),confirm=$('confirmLyrics')
  root.querySelector('.pickSource').textContent=video.title
  $('pickMeta').textContent=['Bilibili',video.artist,video.duration?time(video.duration):''].filter(Boolean).join(' · ')
- let request=0,selected=null,done=false
+ let request=0,selected=null,done=false,lookup
  const active=()=>!done&&dialog.open&&root.isConnected&&a?.code===room&&hall.active()
- const clear=()=>{selected=null;confirm.disabled=true;preview.textContent=''}
+ const cancelLookup=()=>{lookup?.abort();lookup=null}
+ const clear=()=>{cancelLookup();selected=null;confirm.disabled=true;preview.textContent=''}
+ const startLookup=()=>{lookup=new AbortController();return AbortSignal.any([lookup.signal,AbortSignal.timeout(12000)])}
+ dialog.addEventListener('close',()=>{if(!active())cancelLookup()},{once:true})
  function commit(song){
   if(!active())return
-  done=true;enqueue(song.title,(fb,signal)=>prepareSong(song,{},fb,signal))
+  done=true;cancelLookup();enqueue(song.title,(fb,signal)=>prepareSong(song,{},fb,signal))
  }
- $('pickLocal').onclick=()=>localSong(selected||video)
+ $('pickLocal').onclick=()=>{cancelLookup();localSong(selected||video)}
  $('plain').onclick=()=>commit({...video,skipLyrics:true})
  confirm.onclick=()=>{if(selected)commit(selected)}
  $('matchTitle').value=songTerm(video)||video.title
  $('match').onsubmit=async e=>{
   e.preventDefault();clear();box.textContent='…'
   const seq=++request,q=$('matchTitle').value.trim(),lyric=$('byWords').checked
-  let list=await get('/find?q='+encodeURIComponent(q)+'&lyric='+Number(lyric)).catch(()=>[])
+  if(!q){box.replaceChildren();return}
+  let list
+  try{list=await lyricCandidates(video,q,lyric,q===songTerm(video),startLookup())}
+  catch{
+   if(seq===request&&active())box.textContent=L('暂时无法搜索，请重试或直接点歌。','搜尋暫時無法使用。','検索できません。再試行してください。','Search unavailable. Retry or queue without lyrics.')
+   return
+  }
   if(seq!==request||!active())return
-  const rank=x=>(!lyric&&normSong(x.title)===normSong(q)?20:0)-Math.min(40,Math.abs(x.duration-(video.duration||x.duration)))
-  list=(Array.isArray(list)?list:[]).filter(x=>x.id).sort((a,b)=>rank(b)-rank(a))
   box.replaceChildren();box.scrollTop=0
   if(!list.length)box.textContent=L('未找到歌曲，试试原文歌名或按歌词搜。','試下原文歌名或歌詞。','原題または歌詞で検索してください。','Try the original title or search by lyrics.')
-  for(const x of list){
+  for(const {x,info} of list){
    const b=document.createElement('button')
    b.dataset.lyricId=x.id;b.setAttribute('aria-pressed','false')
-   b.innerHTML='<span class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(x.artist)+'</small></span><span>'+time(x.duration||0)+'</span>'
+   const delta=info.delta==null?'':Math.round(x.duration-video.duration)
+   const diff=delta===''?'':delta===0?L('时长相同','時長相同','同じ長さ','Same length'):(delta>0?'+':'')+delta+' s'
+   const hint=info.mismatch?L('版本可能不同','版本可能唔同','別バージョン','Check edition'):diff
+   b.innerHTML='<span class="grow"><strong>'+esc(x.title)+'</strong><small>'+esc(x.artist||'')+'</small></span><span class="pickTime">'+(x.duration>0?time(x.duration):'—')+'<small>'+hint+'</small></span>'
+   if(info.mismatch||info.delta>10)b.className='pickCheck'
    b.onclick=async()=>{
     const id=++request
     clear()
     for(const row of box.children)row.setAttribute('aria-pressed',String(row===b))
     preview.textContent=L('正在读取歌词…','讀取歌詞…','歌詞を取得中','Loading lyrics…')
-    const words=await getWords(x.id,AbortSignal.timeout(12000)).catch(()=>({}))
+    const words=await getWords(x.id,startLookup()).catch(()=>({}))
     if(id!==request||!active())return
     if(!words.lrc){preview.textContent=L('没有同步歌词，请换一个版本。','請揀其他版本。','別のバージョンを選んでください。','No timed lyrics. Try another version.');return}
     selected={...video,...words}
@@ -490,11 +529,27 @@ function matchBili(video){
  $('matchTitle').oninput=$('byWords').onchange=()=>{request++;clear();box.replaceChildren()}
  if(!$('matchTitle').value.startsWith('BV'))$('match').requestSubmit()
 }
-function durationOf(file){
+function durationOf(file,signal){
  return new Promise((resolve,reject)=>{
- let v=document.createElement('video'),url=URL.createObjectURL(file)
- v.preload='metadata';v.onloadedmetadata=()=>{URL.revokeObjectURL(url);if(v.duration>3600||!Number.isFinite(v.duration))reject(Error('60 min max'));else resolve(v.duration)}
- v.onerror=()=>{URL.revokeObjectURL(url);reject(Error('MP4 / WebM · '+L('无法解码','播唔到','再生不可','Unsupported codec')))};v.src=url
+  signal?.throwIfAborted()
+  const v=document.createElement('video'),url=URL.createObjectURL(file)
+  function finish(error){
+   const duration=v.duration
+   clearTimeout(timeout)
+   signal?.removeEventListener('abort',cancel)
+   v.onloadedmetadata=v.onerror=null
+   v.removeAttribute('src');v.load();URL.revokeObjectURL(url)
+   if(error)reject(error)
+   else if(!(duration>0&&duration<=3600))reject(Error('60 min max'))
+   else resolve(duration)
+  }
+  const cancel=()=>finish(signal.reason)
+  const timeout=setTimeout(()=>finish(Error(L('读取媒体超时','讀取媒體逾時','読み込みがタイムアウトしました','Media timeout'))),30000)
+  signal?.addEventListener('abort',cancel,{once:true})
+  v.preload='metadata'
+  v.onloadedmetadata=()=>finish()
+  v.onerror=()=>finish(Error('MP4 / WebM · '+L('无法解码','播唔到','再生不可','Unsupported codec')))
+  v.src=url
  })
 }
 function uploadMedia(file,el,signal){
@@ -720,27 +775,65 @@ function saveSong(song,file,visual){
  let key=prefix()+JSON.stringify([song.title,song.artist||'',song.id||song.bv||file?.name,song.duration,file?.size||0,visual?.size||0,songSource(song)])
  return library('put',key,{song,file,visual})
 }
-async function loadLibrary(box){
- let keys=await library('getAllKeys').catch(()=>[])
- keys=keys.filter(k=>k.startsWith(prefix()))
- if(!keys.length)return
- box.innerHTML='<p>'+L('本机收藏','本機收藏','保存済み','On this device')+' · '+keys.length+'</p>'
- for(let key of keys){
- let [title,artist,id,duration,size,mvSize,origin]=JSON.parse(key.slice(prefix().length)),row=document.createElement('div')
- row.className='row'
- row.innerHTML='<div class="grow"><strong>'+esc(title)+'</strong><small>'+esc(origin||(/^BV/.test(String(id))?'Bilibili':L('本地收藏','本機收藏','保存済み','Saved')))+' · '+esc(artist)+' · '+time(duration||0)+' · '+(size?((size+mvSize)/1e6).toFixed(1)+' MB':'BV')+'</small></div><button>'+icon('plus')+'</button><button>'+icon('trash-2')+'</button>'
- box.append(row)
- let [play,remove]=row.querySelectorAll('button');window.addPractice?.(row,{title,key})
- play.onclick=()=>enqueue(title,async(status,signal)=>{
- let {song,file,visual}=await library('get',key)
- if(!song.vocalGuide)delete song.notes
- if(file){song.file=await uploadMedia(file,status,signal);delete song.id;delete song.bv}
- if(visual)song.mv=await uploadMedia(visual,status,signal)
- return song
- })
- remove.onclick=async()=>{if(confirm(L('移除本机缓存？','移除本機快取？','保存分を削除？','Remove local copy?'))){await library('delete',key);row.remove()}}
+function savedSongIndex(keys){
+ const scope=prefix(),index=[]
+ for(const key of keys){
+  if(typeof key!=='string'||!key.startsWith(scope))continue
+  try{
+   const [title,artist,id,duration,size,mvSize,origin]=JSON.parse(key.slice(scope.length))
+   if(!title||typeof title!=='string')continue
+   index.push({key,title,artist,id,duration,size,mvSize,origin,search:normSong([title,artist,id].join(' '))})
+  }catch{}
  }
- icons()
+ return index
+}
+async function loadLibrary(box){
+ const input=$('q'),index=savedSongIndex(await library('getAllKeys').catch(()=>[]))
+ if(!index.length||!box.isConnected)return
+ const label=L('本机收藏','本機收藏','保存済み','On this device'),batch=12
+ let limit=batch,prior=''
+ function draw(){
+  const query=input.value.normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  if(prior!==input.value){prior=input.value;limit=query.length?3:batch}
+  const rows=query.length?index.filter(row=>query.every(w=>row.search.includes(w))):index
+  box.replaceChildren()
+  if(!rows.length)return
+  if(query.length)$('results').before(box)
+  else $('local').after(box)
+  box.innerHTML='<p>'+label+' · '+rows.length+'</p>'
+  for(const {key,title,artist,id,duration,size,mvSize,origin} of rows.slice(0,limit)){
+   const row=document.createElement('div')
+   row.className='row'
+   row.innerHTML='<div class="grow"><strong>'+esc(title)+'</strong><small>'+esc(origin||(/^BV/.test(String(id))?'Bilibili':label))+' · '+esc(artist||'')+' · '+time(duration||0)+' · '+(size||mvSize?(((size||0)+(mvSize||0))/1e6).toFixed(1)+' MB':'BV')+'</small></div><button>'+icon('plus')+'</button><button>'+icon('trash-2')+'</button>'
+   box.append(row)
+   const [play,remove]=row.querySelectorAll('button')
+   play.setAttribute('aria-label',add+' · '+title)
+   remove.setAttribute('aria-label',L('移除本机缓存','移除本機快取','保存分を削除','Remove local copy')+' · '+title)
+   window.addPractice?.(row,{title,key,duration})
+   play.onclick=()=>enqueue(title,async(status,signal)=>{
+    let {song,file,visual}=await library('get',key)
+    if(!song.vocalGuide)delete song.notes
+    if(file){song.file=await uploadMedia(file,status,signal);delete song.id;delete song.bv}
+    if(visual)song.mv=await uploadMedia(visual,status,signal)
+    return song
+   })
+   remove.onclick=async()=>{
+    if(!confirm(L('移除本机缓存？','移除本機快取？','保存分を削除？','Remove local copy?')))return
+    await library('delete',key)
+    const pos=index.findIndex(x=>x.key===key)
+    if(pos>=0)index.splice(pos,1)
+    if(box.isConnected)draw()
+   }
+  }
+  if(rows.length>limit){
+   const next=document.createElement('button')
+   next.type='button';next.textContent=L('加载更多','載入更多','もっと見る','Load more')+' · '+(rows.length-limit)
+   next.onclick=()=>{limit+=batch;draw()}
+   box.append(next)
+  }
+  icons()
+ }
+ input.addEventListener('input',draw);draw()
 }
 
 

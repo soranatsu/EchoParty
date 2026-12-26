@@ -3,9 +3,8 @@ const network=(()=>{
  const lanes=new Map(),remote=new Map(),sources=new Set()
  function schedule(name,now,duration,stamp,direct,mix){
   const timing=a?.mode==='ktv'?audience.observe(name,mix,duration,direct):null
-  if(timing?.drop)return null
   let lane=lanes.get(name)
-  if(!lane||now-lane.arrival>.65||lane.direct!==direct){
+  if(!lane||now-lane.arrival>1.5||lane.direct!==direct){
    lane={arrival:now,duration,jitter:0,next:0}
    lanes.set(name,lane)
   }else{
@@ -13,6 +12,22 @@ const network=(()=>{
    lane.jitter+=(variation-lane.jitter)*.12
   }
   lane.arrival=now;lane.duration=duration;lane.direct=direct;lane.last=performance.now()
+  // Sample the incoming route before playout decisions. Otherwise a congested
+  // link can appear healthy precisely because the late frames were discarded.
+  if(stamp&&Number.isFinite(roomTime.rtt())){
+   const latency=roomTime.clock()-stamp
+   if(latency>0&&latency<4000){
+    lane.transit=lane.transit==null?latency:lane.transit*.87+latency*.13
+    lane.updated=lane.last
+   }
+  }
+  const skip=()=>{
+   lane.skips??=[]
+   lane.skips.push([lane.last,duration])
+   while(lane.skips.length>600||lane.skips[0][0]<lane.last-10000)lane.skips.shift()
+   return null
+  }
+  if(timing?.drop)return timing.expired?skip():null
   const goal=Math.min(.115,(direct ? .012 : .020)+lane.jitter*2.3)
   lane.target=Math.max(goal,(lane.target||0)-duration*.07)
   // Do not queue old speech indefinitely after a stalled WebSocket or suspended audio device.
@@ -21,7 +36,7 @@ const network=(()=>{
    // Every speaker uses the same musical playhead. Keep adjacent blocks
    // contiguous across callback jitter; release a late packet instead of
    // overlapping a newer one or replaying a pre-switch backlog.
-   if(lane.next>now+1.46||lane.next>wanted+Math.max(.022,duration*1.1)&&lane.next>now+Math.max(.018,duration*.95))return null
+   if(lane.next>now+1.46||lane.next>wanted+Math.max(.022,duration*1.1)&&lane.next>now+Math.max(.018,duration*.95))return skip()
    if(lane.next<now+.002||wanted>lane.next+.026){
     // The accompaniment already supplies the jitter buffer. Adding a second
     // buffer after a late packet creates a persistent offset for this singer.
@@ -31,19 +46,16 @@ const network=(()=>{
    profile.error=profile.error==null?residual:profile.error*.86+residual*.14
    profile.held=lane.next-now
   }else{
-   if(lane.next>now+Math.max(.145,lane.target+.085))return null
+   if(lane.next>now+Math.max(.145,lane.target+.085))return skip()
    if(lane.next<now+.002)lane.next=now+lane.target
   }
   const at=lane.next
-  if(stamp&&Number.isFinite(roomTime.rtt())){
-   const latency=roomTime.clock()-stamp
-   if(latency>0&&latency<4000){
-    lane.transit=lane.transit==null?latency:lane.transit*.87+latency*.13
-    lane.updated=performance.now()
-   }
-  }
   lane.next+=duration
   return at
+ }
+ function skipped(name){
+  const since=performance.now()-10000
+  return Math.round(1000*(lanes.get(name)?.skips||[]).reduce((sum,[time,len])=>time>since?sum+len:sum,0))
  }
  function track(src){sources.add(src);src.onended=()=>sources.delete(src)}
  function reset(){lanes.clear();remote.clear();for(const src of sources)try{src.stop()}catch{}sources.clear()}
@@ -114,6 +126,7 @@ const network=(()=>{
   const vocal=incoming??outgoing
   const roomLabel=L('房间','房間','ルーム','Room'),voiceLabel=L('语音','語音','音声','Voice')
   const link=online?(solo?L('单人','單人','ソロ','Solo'):roomLabel):
+    !a&&s.connected?L('连接中','連接中','接続中','Connecting'):
     recovery?.state==='host'?L('等待房主','等候房主','ホスト待ち','Waiting for host'):
     recovery?.state==='closed'?L('已断开','已斷開','切断','Offline'):L('重连中','重連中','再接続中','Reconnecting')
   status.className=online?'on':'reconnecting'
@@ -158,13 +171,14 @@ const network=(()=>{
   const summary=$('ensembleState')
   if(summary&&ktv){
    const text=!audience.enabled()?L('已关闭','已關閉','オフ','Off'):
-    mine()||stream?L('演唱中 · 不额外等待','演唱中 · 不額外等候','歌唱側 · 遅延なし','Performer · live'):
+    mine()||stream||a.choir?.includes(me)?L('演唱中 · 不额外等待','演唱中 · 不額外等候','歌唱側 · 遅延なし','Performer · live'):
     t?.bv&&!videoBridge?L('外部播放器无法精确同步','外部播放器未能精準同步','外部プレーヤー','External player'):
     audience.offset()?L('伴奏预留 ','伴奏預留 ','伴奏バッファ ','Accompaniment ')+ms(Math.round(1000*audience.offset())):
     L('等待人声','等待人聲','歌声待ち','Waiting for vocals')
    summary.textContent=text
   }
   const cards=[render(me,{...m,voice:incoming,sent:outgoing},L('我','我','自分','You')+' · '+(hall.shared.relay?'Relay / WebSocket':s.io.engine.transport.name)),'<small class="voiceTransit">'+esc(playbackStatus())+'</small>']
+  if(Number.isFinite(m.directRtt))cards.push('<small class="voiceTransit">'+L('直连房主校时 · 往返 ','直連房主校時 · 往返 ','ホストと直接同期 · 往復 ','Direct host clock · RTT ')+ms(Math.round(m.directRtt))+'</small>')
   for(const name of a.people)if(name!==me){
    const entry=remote.get(name)
    const fresh=entry?.mode===a.mode&&performance.now()-entry.at<8500
@@ -174,6 +188,8 @@ const network=(()=>{
    const path=a.reconnecting?.includes(name)?L('重连中','重連中','再接続中','Reconnecting'):observed?route(name):directPath(name)?L('直连已就绪','直連就緒','直接接続準備完了','Direct path ready'):L('等待人声采样','等候人聲採樣','音声の計測待ち','Awaiting voice sample')
    const row=render(name,{...(fresh?entry:{}),voice:latency,sent:feedback(name)},path+(fresh?'':' · '+L('房间数据待测','房間數據待測','ルームデータの計測待ち','Room data pending')))
    const extra=[]
+   const cut=skipped(name)
+   if(cut)extra.push(L('近 10 秒跳过','近 10 秒略過','直近10秒のスキップ','Skipped in 10 s')+' '+ms(cut))
    const ch=peers.get(name)?.control
    if(ch?.readyState==='open'&&(name===a.owner||me===a.owner)&&!a.reconnecting?.includes(name)){
     const path=hall.shared.playbackPath
@@ -197,13 +213,24 @@ const network=(()=>{
    const label=document.createElement('label')
    label.className='audienceMode'
    label.innerHTML='<input type="checkbox" id="audienceSync"><strong>'+L('听众自动对齐','聽眾自動對齊','リスナー自動同期','Listener sync')+'</strong><small id="ensembleState"></small>'
-   $('networkReadings').before(label)
+   const padding=document.createElement('label')
+   padding.className='audienceReserve'
+   padding.textContent=L('听众缓冲','聽眾緩衝','リスナーバッファ','Listener buffer')
+   const select=document.createElement('select')
+   select.id='audienceReserve'
+   select.add(new Option(L('自动','自動','自動','Auto'),'0'))
+   select.add(new Option(L('稳定 +300 ms','穩定 +300 ms','安定 +300 ms','Stable +300 ms'),'300'))
+   select.add(new Option(L('大波动 +750 ms','大波動 +750 ms','高ジッタ +750 ms','High jitter +750 ms'),'750'))
+   select.value=String(audience.extra());select.disabled=!audience.enabled()
+   select.onchange=()=>{audience.reserve(+select.value);paint()}
+   padding.append(select)
+   $('networkReadings').before(label,padding)
    $('audienceSync').checked=audience.enabled()
-   $('audienceSync').onchange=e=>{audience.set(e.target.checked);paint()}
+   $('audienceSync').onchange=e=>{audience.set(e.target.checked);select.disabled=!audience.enabled();paint()}
   }
   const help=body.querySelector('.linkHelp')
   help.textContent=L('房间显示最近 5 次有效往返的中位数，P90 反映近期较慢的往返。语音从采集到接收估算，不含耳机延迟。↓ 为本机收到，↑ 为对方反馈。顶部优先显示接收，多人取较慢的一路，暂无样本显示 —。','房間顯示往返中位數。↓ 收到人聲，↑ 對方回報，唔包括耳機延遲。','ルームは往復の中央値。音声は収録から受信までの推定値です。↓ 受信、↑ 送信。','Room is the median of five RTTs. Voice is estimated capture to arrival, excluding device latency. ↓ incoming, ↑ remote feedback. The header shows the slowest inbound voice, or outbound when alone speaking. No sample is —.')
-  if(a?.mode==='ktv')help.textContent+=L(' 等拍为本机等待时间，正偏差表示人声排期晚于伴奏。',' 正偏差表示人聲較遲。',' 正は歌声が遅いことを示します。',' Positive mix drift means the vocal is scheduled late.')
+  if(a?.mode==='ktv')help.textContent+=L(' 等拍是本机等待时间，正偏差代表人声排期偏晚。听到断续可调大听众缓冲，总预留上限 1.2 秒。开麦或主唱时自动关闭额外等待。',' 正偏差表示人聲較遲。',' 正は歌声が遅いことを示します。',' Positive mix drift means the vocal is scheduled late.')
   $('recheck').onclick=()=>{if(!s.connected||s.recovery?.state==='retry')s.retryLink?.();else roomTime.start();paint()}
   $('realign').onclick=()=>{
    if(a.mode==='watch')align()
@@ -232,5 +259,5 @@ const network=(()=>{
   document.addEventListener('visibilitychange',()=>{if(hall.active()&&!document.hidden)roomTime.ping()})
   setInterval(paint,850);paint()
  }
- return {init,reset,track,schedule,measure,delay,feedback,rtt:name=>performance.now()-(remote.get(name)?.at??-Infinity)<8500?remote.get(name)?.rtt:undefined}
+ return {init,reset,paint,track,schedule,measure,delay,skipped,feedback,rtt:name=>performance.now()-(remote.get(name)?.at??-Infinity)<8500?remote.get(name)?.rtt:undefined}
 })()
