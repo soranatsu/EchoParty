@@ -126,3 +126,6 @@ body>header #status{flex:none}
  #body .linkHelp{font-size:12px}
  #networkReadings{max-height:none}
 }
+#updateProgress{flex-basis:100%;height:6px;accent-color:#64ead5;border:none;border-radius:4px;overflow:hidden}
+#updateProgress::-webkit-progress-bar{background:#ffffff18}
+#updateProgress::-webkit-progress-value{background:#64ead5;border-radius:4px;transition:width .15s}

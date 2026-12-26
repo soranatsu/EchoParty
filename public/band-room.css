@@ -29,7 +29,16 @@
 #bandLab .bandRow.off b,#bandLab .bandRow.off input{opacity:.38}
 #bandLab .bandRow button{padding:5px 7px}
 #bandLab #bandTracks{margin:14px 0 20px}
-#bandLab #bandTxt{margin-left:auto}
+#bandLab #bandExports{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
+#bandLab #bandExports span{font-size:13px;color:#cac6de}
+#bandLab #bandExports span+button{margin-left:1px}
+#bandLab #bandExports span:nth-of-type(2){border-left:1px solid #ffffff26;padding-left:12px;margin-left:6px}
+#bandLab:has(#bandPage[hidden]) :is(#bandXML,#bandScoreXML){display:none}
+@media(max-width:800px){
+ #bandLab #bandExports{gap:4px}
+ #bandLab #bandExports span{font-size:11px}
+ #bandLab #bandScoreMidi{margin-left:6px}
+}
 #bandLab #bandTab{display:grid;grid-template-columns:26px repeat(12,minmax(48px,1fr));overflow-x:auto;color:#eae4ff;background:#0d0d19;padding:10px;border-radius:12px;margin:10px 0}
 #bandLab #bandTab button{display:block;padding:0;background:transparent;border:0}
 #bandLab #bandTab button:hover,#bandLab #bandTab button.lit{background:#21494b}
@@ -165,11 +174,11 @@ dialog[data-practice] #body .bandAction:hover{background:#a2ffeb}
 #bandLab #bandName{font-weight:650;font-size:17px}
 #bandLab #bandProjectState:empty{display:none}
 #bandLab #bandNoteHelp{font-size:13px;line-height:1.5}
-#bandLab #bandScoreXML{border:1px solid #83ced0a8;color:#9cf1e6}
+#bandLab :is(#bandScoreXML,#bandScoreMidi){border:1px solid #83ced0a8;color:#9cf1e6}
 #bandLab :focus-visible{outline:2px solid #9af7da;outline-offset:2px}
 @media(max-width:890px){
  #bandLab.reading:has(#bandMix:not([hidden])){padding:12px}
- #bandLab #bandSeek{min-width:30%;flex:1 1 45%}
+ #bandLab #bandSeek{min-width:70px;flex:1 1 100px}
  #bandLab #bandNoteHelp{display:none}
  #bandLab #bandName{max-width:50%;font-size:15px}
 }
@@ -213,7 +222,7 @@ dialog[data-practice] #body .bandAction:hover{background:#a2ffeb}
 }
 #bandLab.stand .bandHead,#bandLab.stand #bandMix>details,#bandLab.stand #bandMix>#bandAll,
 #bandLab.stand #bandMix>small,#bandLab.stand #bandScores>.bandTransport:has(#bandSheet),
-#bandLab.stand :is(#bandVideo,#bandAnalysis,#bandCount,#bandNoteHelp,#bandTxt,#bandMidi,#bandXML,#bandScoreXML){display:none}
+#bandLab.stand :is(#bandVideo,#bandAnalysis,#bandCount,#bandNoteHelp,#bandTxt,#bandMidi,#bandXML,#bandScoreXML,#bandScoreMidi){display:none}
 #bandLab.stand :is(#bandMix,#bandScores,#bandPage){flex:1 1 0;min-height:0;display:flex;flex-direction:column}
 #bandLab.stand #bandMix>.bandTransport:first-of-type{padding:0;position:static;background:transparent}
 #bandLab.stand .bandTransport{margin:3px 0;gap:7px}

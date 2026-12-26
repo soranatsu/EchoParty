@@ -14,14 +14,22 @@ const webRoom=(()=>{
    const join=op==='join'?++joinRevision:0
    const stale=()=>join&&(join!==joinRevision||!connected)
    const timed=ms&&(op==='bridgePing'||op==='syncPing')?ws:null
+   // Inbound voice or chat can continue after an uplink stalls. Only a return
+   // trip (acknowledged clock request or bridge pong) proves both directions.
+   const proof=confirmed
+   const check=timed&&ticket?setTimeout(()=>{
+    if(timed===ws&&connected&&proof===confirmed)probe(3200)
+   },Math.min(1800,ms*.75)):null
    const timer=setTimeout(()=>{
-    acks.delete(k)
-    // A late room reply alone is not a disconnect. Test the WebSocket only
-    // if the same connection has also received no other traffic in that time.
-    if(timed&&timed===ws&&Date.now()-lastPacket>=Math.max(3000,ms-10))probe(4500)
+    clearTimeout(check);acks.delete(k)
     if(!stale())fn(ms?Error('timeout'):false)
    },ms||9000)
-   acks.set(k,(...v)=>{clearTimeout(timer);if(stale())return;if(ms)fn(null,...v);else fn(...v)})
+   acks.set(k,(...v)=>{
+    clearTimeout(check);clearTimeout(timer)
+    if(timed&&timed===ws)returned()
+    if(stale())return
+    if(ms)fn(null,...v);else fn(...v)
+   })
   }
   if(dispatch)return dispatch(op,k,args)
   if(ws?.readyState===1&&(!['voice','opus','screenVoice'].includes(op)||ws.bufferedAmount<12000))ws.send(JSON.stringify([op,k,...args],codec))
@@ -32,7 +40,7 @@ const webRoom=(()=>{
  // Only this tab can resume its seat. Never put the ticket in a URL or Web Storage.
  let ticket='',hostFrame,hostEnded,userName='',waiting=0,restoreUntil=0,attempt=0
  let retryTimer,checkTimer,deadTimer,trying=null,lastPacket=0,abandon=false,overlay
- let interrupted=false,cancelDial
+ let interrupted=false,cancelDial,confirmed=0
  const recovery={state:'online',attempt:0}
  function status(state){
   Object.assign(recovery,{state,attempt});fire('linkStatus',state)
@@ -69,6 +77,9 @@ const webRoom=(()=>{
   if(userName){connected=false;fire('disconnect','io server disconnect')}
   notice(reason===4003?'房间已满':reason===4004?'房间已关闭，请房主重新邀请':reason===4005||reason===4006?'原席位已失效，请重新加入':'连接中断，请检查网络后重试',true)
  }
+ function returned(){
+  confirmed++;clearTimeout(deadTimer);deadTimer=null
+ }
  function probe(timeout=7500){
   if(!ticket||abandon||!ws||deadTimer)return
   const socket=ws
@@ -92,12 +103,13 @@ const webRoom=(()=>{
   socket.onclose=e=>lost(socket,e.code)
   socket.onmessage=e=>{
    if(ws!==socket)return
-   lastPacket=Date.now();clearTimeout(deadTimer);deadTimer=null
-   if(e.data==='ep:pong')return
+   lastPacket=Date.now()
+   if(e.data==='ep:pong')return returned()
    try{
     const msg=JSON.parse(e.data)
     if(created)return hostFrame(msg)
     if(msg[0]==='hostWaiting'){
+     clearTimeout(deadTimer);deadTimer=null
      waiting=Date.now()+68000;status('host');muteLink()
      clearTimeout(retryTimer)
      retryTimer=setTimeout(()=>endRoom(4005),68000)

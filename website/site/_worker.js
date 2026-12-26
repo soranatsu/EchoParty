@@ -272,7 +272,7 @@ async function webApi(u,env,req){
  return json({},{status:404})
 }
 // BEGIN PUBLIC CAPTIONS
-const guestTypes={"ktv":"application/vnd.echoparty.view1-3088566d6a6205a90012543fc20af4d6ed96cb8e6d90d3ae8e584e59ab596966+json","watch":"application/vnd.echoparty.view1-4b28a6a790803bb51da58697bff005731d5a22f0311c17a6ce85037e54291216+json"}
+const guestTypes={"ktv":"application/vnd.echoparty.view1-1f647b9670370dbc11cae41368da57c33eb0a76b394ee805ab7a7024cf1f0a57+json","watch":"application/vnd.echoparty.view1-9eb05950c360fec37715fe86aca97ef952befb2b7e3e73635b36e855a2bb6ff7+json"}
 function renderGuest(html,mode,guest){
  let boot=''
  if(guest){

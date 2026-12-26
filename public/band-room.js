@@ -1,37 +1,4 @@
 ;(()=>{
- // Integrate the tempo map in seconds so that changing meter never moves a note.
- function transcribedMidi(notes,drums,db,changes,auto,bpm){
-  const events=[],buf=[],ppq=960,ch=drums?9:0
-  const add=(time,order,...bytes)=>events.push({time,order,bytes})
-  const first=changes[0]?.start??Infinity
-  function tempo(t,v){
-   const us=Math.round(60000000/v)
-   add(t,0,255,81,3,us>>16,us>>8&255,us&255)
-  }
-  if(first>0)tempo(0,(auto?db.tempo?.[0]?.[1]||db.bpm:bpm)||120)
-  if(auto)for(const [t,v] of db.tempo||[])if(t>0&&t<first)tempo(t,v)
-  for(const c of changes){
-   tempo(c.start,c.bpm)
-   add(c.start,1,255,88,4,c.num,Math.log2(c.den),96/c.den,8)
-   const label=Array.from(new TextEncoder().encode(c.meter))
-   add(c.start,1,255,6,label.length,...label)
-  }
-  for(const [t,d,n] of notes){
-   add(t,3,144+ch,n,80);add(t+d,2,128+ch,n,0)
-  }
-  let pos=0,last=0,prev=0,us=500000
-  for(const {time,bytes} of events.sort((a,b)=>a.time-b.time||a.order-b.order)){
-   pos+=(time-last)*ppq*1e6/us;last=time
-   let dt=Math.round(pos)-prev;prev=Math.round(pos)
-   const vlq=[dt&127]
-   while((dt>>=7)>0)vlq.unshift(128|(dt&127))
-   buf.push(...vlq,...bytes)
-   if(bytes[0]===255&&bytes[1]===81)us=bytes[3]*65536+bytes[4]*256+bytes[5]
-  }
-  buf.push(0,255,47,0)
-  const n=buf.length
-  return Uint8Array.from([77,84,104,100,0,0,0,6,0,0,0,1,ppq>>8,ppq&255,77,84,114,107,n>>24,n>>16,n>>8,n,...buf])
- }
  const engine=window.EchoNotation?Promise.resolve():window.echoNotationLoader??=(async()=>{
   for(const src of ['/vexflow-bravura.js','/notation.js'])await new Promise((ok,no)=>{
    const script=document.createElement('script');script.src=src;script.onload=ok;script.onerror=no;document.head.append(script)
@@ -362,7 +329,7 @@
  }
  async function fromSession(item,signal,report){
   const key=trackKey(item)
-  if(!key)return
+  if(!key)return findLibrary(item,[],signal,report)
   const saved=recent.get(key)
   if(saved?.owner===me){
    const src=await checkedAudio(saved.blob,item,signal)
@@ -372,36 +339,65 @@
    const src=await checkedAudio(onlineMedia.get(String(item.id)),item,signal)
    if(src)return src
   }
+  // A newer KTV attempt can be waiting for a video or metadata even if the
+  // same recording is already available from a previous queue item.
   const job=[...preparing].find(row=>row.owner===me&&sameSource(item,row.item))
-  if(job){
-   report('正在等 KTV 完成这首歌的音轨准备…')
-   const song=await waitSource(job.task,signal)
-   const saved=recent.get(key)
-   if(saved?.owner===me){
-    const src=await checkedAudio(saved.blob,item,signal)
-    if(src)return src
-   }
-   if(song?.file&&sameSource(song,item))item={...song,by:me}
-  }
-  const list=[item,t,...(a?.queue||[]),...(a?.lineup||[])]
-  for(const x of new Set(list)){
-   if(!sameSource(item,x)||x.by!==me&&!x.demo)continue
+  const playlist=[...new Set([item,t,...(a?.queue||[]),...(a?.lineup||[])])]
+   .filter(x=>sameSource(item,x)&&(x.by===me||x.demo))
+  const pending=[]
+  for(const x of playlist){
    const entry=x.uid&&readyMedia.get(x.uid)
    if(entry){
-    if(!entry.audioBlob&&!entry.ready){
-     report('正在等播放器准备完整音轨…')
-     await waitSource(entry.audioReady||entry.promise,signal).catch(()=>{signal.throwIfAborted()})
-    }
     const src=await checkedAudio(entry.audioBlob,item,signal)
     if(src)return src
+    if(!entry.audioBlob&&!entry.ready&&(entry.audioReady||entry.promise))pending.push(entry)
    }
-   if(typeof x.file!=='string'||!x.file)continue
-   const own=await checkedAudio(localFiles.get(x.file),item,signal)
-   if(own)return own
-   if(!/^[a-z0-9_-]{8,80}$/i.test(x.file))continue
-   const src=await cachedAudio('/audio/'+encodeURIComponent(x.file),item,signal)
+   const src=await checkedAudio(localFiles.get(x.file),item,signal)
    if(src)return src
   }
+  if(!job&&!pending.length)return findLibrary(item,playlist,signal,report)
+  report(job?'正在等 KTV 完成这首歌的音轨准备…':'正在等播放器准备完整音轨…')
+  // Give an in-flight read a short head start. Waiting for the player must
+  // never lock out a complete, user-authorized copy. Only the winner is submitted.
+  const done=new AbortController(),stop=AbortSignal.any([signal,done.signal])
+  const player=AbortSignal.any([stop,AbortSignal.timeout(65000)])
+  const notify=(...args)=>{if(!stop.aborted)report(...args)}
+  const options=pending.map(async entry=>{
+   await waitSource(entry.audioReady||entry.promise,player)
+   return checkedAudio(entry.audioBlob,item,player)
+  })
+  if(job)options.push((async()=>{
+   const song=await waitSource(job.task,player)
+   const saved=recent.get(key)
+   if(saved?.owner===me){
+    const src=await checkedAudio(saved.blob,item,player)
+    if(src)return src
+   }
+   if(song?.file&&sameSource(song,item))return localSource(song,item,player)
+  })())
+  let timer,available
+  const ready=new Promise(ok=>{available=ok;timer=setTimeout(ok,650)})
+  const complete=async src=>{
+   const file=await src
+   if(!file)throw Error('No complete source yet')
+   return file
+  }
+  try{
+   const active=Promise.any(options.map(complete))
+   active.catch(available)
+   const local=ready.then(()=>{stop.throwIfAborted();return findLibrary(item,playlist,stop,notify)})
+   return await Promise.any([active,complete(local)]).catch(async()=>{
+    signal.throwIfAborted()
+    if(player.aborted)throw new TrackIssue('播放器未能及时提供完整音轨，请重试或检查本机曲库。')
+    return local
+   })
+  }finally{clearTimeout(timer);done.abort()}
+ }
+ async function localSource(x,item,signal){
+  if(typeof x.file!=='string'||!x.file)return
+  const own=await checkedAudio(localFiles.get(x.file),item,signal)
+  if(own)return own
+  if(/^[a-z0-9_-]{8,80}$/i.test(x.file))return cachedAudio('/audio/'+encodeURIComponent(x.file),item,signal)
  }
  async function resolve(item,signal,report){
   if(!item)return
@@ -424,8 +420,15 @@
    if(saved?.song)item={...item,...saved.song}
   }
   // Missing or evicted player assets are cache misses, not a failed import.
-  const active=await fromSession(item,signal,report)
-  if(active)return active
+  return fromSession(item,signal,report)
+ }
+ async function findLibrary(item,playlist,signal,report){
+  for(const x of playlist){
+   const entry=x.uid&&readyMedia.get(x.uid)
+   if(entry&&!entry.ready)continue
+   const src=await localSource(x,item,signal)
+   if(src)return src
+  }
   const bv=item.biliAudio||item.bv
   const key=String(bv||item.id||'')
   const stored=savedSongIndex(await library('getAllKeys').catch(()=>[]))
@@ -500,8 +503,11 @@
   <details><summary>速度与拍号</summary><div class="bandTransport"><label>节拍音量 <input type="range" id="bandClickVolume" min="0" max="100" value="45"></label><label>♩ BPM <input type="number" id="bandBpm" min="30" max="320" step=".1"></label>
   <select id="bandFactor" aria-label="调整速度计数"><option value="">速度倍率</option><option value="0.5">× ½</option><option value="0.66666667">× ⅔</option><option value="1.5">× 1.5</option><option value="2">× 2</option><option value="3">× 3</option></select><select id="bandMeter" aria-label="拍号"></select><input id="bandGroup" aria-label="强拍分组" placeholder="分组 2+2+3" style="width:108px" maxlength="31"><button id="bandMark">此处设强拍 / 变拍</button><button id="bandAuto">恢复自动</button>
   <button id="bandGuess" hidden></button><span id="bandMeterNow"></span></div><span id="bandConfirm" role="status"></span><div id="bandMarks"></div></details>
-  <section id="bandScores"><div class="bandTransport"><select id="bandInstrument" aria-label="谱面"><option value="guitar">吉他六线谱</option><option value="left">左吉他 TAB</option><option value="right">右吉他 TAB</option><option value="piano">钢琴双谱表</option><option value="drums">鼓组谱</option><option value="vocals">人声旋律</option><option value="harmony">和声候选 · 人声</option><option value="other">其他 · 混合旋律</option><option value="strings">弦乐</option><option value="synth">电子 / 其他 · 复音候选</option><option value="pad">铺底候选 · 长音</option><option value="bass">贝斯四线谱</option></select><button id="bandSolo">独听此轨</button><small id="bandWeak"></small><select aria-label="显示范围" id="bandScale"><option value="4">2 秒</option><option selected value="8">4 秒</option><option value="16">8 秒</option></select><select id="bandDetail" aria-label="谱面筛选"><option value="0">完整音符</option><option value="0.15">精简 · ≥150 ms</option><option value="0.225">长音 · ≥225 ms</option></select><span id="bandCount"></span><span id="bandBeat"></span><button id="bandTxt">导出 TAB</button><button id="bandMidi">导出 MIDI</button></div>
-  <div class="bandTransport"><button id="bandSheet" aria-pressed="true">标准谱</button><button id="bandRoll">滚动练习</button><button id="bandOverview">乐队总谱</button><button id="bandEdit">校谱</button><button id="bandUndo" disabled>撤销</button><button id="bandRedo" disabled>重做</button><small hidden id="bandEditHelp">点音符修改，点空白处补录。第一弦在最上方。</small></div>
+  <section id="bandScores"><div class="bandTransport"><select id="bandInstrument" aria-label="谱面"><option value="guitar">吉他六线谱</option><option value="left">左吉他 TAB</option><option value="right">右吉他 TAB</option><option value="piano">钢琴双谱表</option><option value="drums">鼓组谱</option><option value="vocals">人声旋律</option><option value="harmony">和声候选 · 人声</option><option value="other">其他 · 混合旋律</option><option value="strings">弦乐</option><option value="synth">电子 / 其他 · 复音候选</option><option value="pad">铺底候选 · 长音</option><option value="bass">贝斯四线谱</option></select><button id="bandSolo">独听此轨</button><small id="bandWeak"></small><select aria-label="显示范围" id="bandScale"><option value="4">2 秒</option><option selected value="8">4 秒</option><option value="16">8 秒</option></select><select id="bandDetail" aria-label="谱面筛选"><option value="0">完整音符</option><option value="0.15">精简 · ≥150 ms</option><option value="0.225">长音 · ≥225 ms</option></select><span id="bandCount"></span><span id="bandBeat"></span></div>
+  <div class="bandTransport"><button id="bandSheet" aria-pressed="true">标准谱</button><button id="bandRoll">滚动练习</button><button id="bandOverview">乐队总谱</button><button id="bandEdit">校谱</button><button id="bandUndo" disabled>撤销</button><button id="bandRedo" disabled>重做</button><small hidden id="bandEditHelp">点音符修改，点空白处补录。第一弦在最上方。</small><div id="bandExports" role="group" aria-label="导出乐谱">
+   <span>导出单轨</span><button id="bandTxt" title="当前声部的弦位、品位和音名">TAB</button><button id="bandMidi" title="单轨 MIDI">MIDI</button><button id="bandXML" title="当前声部的 MusicXML" aria-label="单轨 MusicXML">MusicXML</button>
+   <span>导出总谱</span><button id="bandScoreMidi" title="各声部使用独立音轨，包含速度、变拍和分组标记">多轨 MIDI</button><button id="bandScoreXML" aria-label="总谱 MusicXML" title="合并可见且有音符的声部，双吉他按拆分设置导出">MusicXML</button>
+  </div></div>
   <div hidden id="bandChoices" class="bandTransport"></div><div hidden id="bandEditor" class="bandTransport">
    <label>起音 / 秒 <input type="number" id="bandStart" step=".001" min="0"></label>
    <label>时长 / 秒 <input type="number" id="bandLength" step=".001" min=".01"></label>
@@ -515,7 +521,7 @@
   <div id="bandAnalysis" style="font-size:13px;color:#9ddcd9;line-height:1.7"></div>
   <div id="bandFretInfo"><span id="bandTune"></span><strong id="bandPosition"></strong></div>
   <div id="bandPage" hidden>
-  <div class="bandTransport"><button id="bandStand" aria-pressed="false" title="全窗看谱（F） · Esc 返回">全窗看谱</button><button id="bandPrev" aria-label="上一小节">‹</button><strong id="bandPageNo"></strong><button id="bandNext" aria-label="下一小节">›</button><button id="bandLoopBar" aria-pressed="false" title="以当前小节为循环范围，再点一次取消（L）">循环本小节</button><select aria-label="记谱乐器" id="bandPart"></select><select id="bandSpan" aria-label="每行小节数"><option value="2">两小节</option><option value="1">单小节</option><option value="4">双行预读</option><option value="8">多行读谱</option></select><select id="bandZoom" aria-label="谱面缩放"><option value="1">适应宽度</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><label>跳到 <input id="bandJump" type="number" min="1" aria-label="小节序号"></label><label id="bandHarmonyLabel" title="显示及导出估算和弦"><input type="checkbox" id="bandHarmony" checked> 和弦</label><button id="bandXML">导出 MusicXML</button><button id="bandScoreXML" title="合并当前显示且有音符的声部，双吉他按当前拆分设置导出">导出总谱</button><span id="bandNoteHelp"></span></div>
+  <div class="bandTransport"><button id="bandStand" aria-pressed="false" title="全窗看谱（F） · Esc 返回">全窗看谱</button><button id="bandPrev" aria-label="上一小节">‹</button><strong id="bandPageNo"></strong><button id="bandNext" aria-label="下一小节">›</button><button id="bandLoopBar" aria-pressed="false" title="以当前小节为循环范围，再点一次取消（L）">循环本小节</button><select aria-label="记谱乐器" id="bandPart"></select><select id="bandSpan" aria-label="每行小节数"><option value="2">两小节</option><option value="1">单小节</option><option value="4">双行预读</option><option value="8">多行读谱</option></select><select id="bandZoom" aria-label="谱面缩放"><option value="1">适应宽度</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select><label>跳到 <input id="bandJump" type="number" min="1" aria-label="小节序号"></label><label id="bandHarmonyLabel" title="显示及导出估算和弦"><input type="checkbox" id="bandHarmony" checked> 和弦</label><span id="bandNoteHelp"></span></div>
   <div id="bandPaper" role="region" aria-label="标准谱 · 左右键换小节，L 循环，F 全窗看谱" tabindex="0"><div id="bandInk"></div><div id="bandCursor"></div></div></div>
   <canvas id="bandCanvas"></canvas>
   <div class="bandTransport"><button id="bandListen">开始跟弹</button><label>补偿 <input type="number" min="0" max="600" step="10" value="0" id="bandLag"> ms</label><span id="bandFeedback">本机麦克风 / 声卡 · 请戴耳机</span></div>
@@ -1166,13 +1172,17 @@
     save(url,trackName(key)+'.musicxml');setTimeout(()=>URL.revokeObjectURL(url),60000)
    }catch{fail(Error('无法导出，请核对拍号和音符'))}
   }
-  el('ScoreXML').onclick=()=>{
+  function scoreParts(){
    const parts=[]
    for(const key of visible){
     if(!metaNotes[key]?.length||inactive(key)||key==='pad'&&visible.has('synth'))continue
     const part=key===keyNow()?profile(key):tuning(key)||key==='drums'?profile(key):{clef:key==='piano'||key==='synth'?'grand':'treble',shift:0}
     parts.push({key,profile:part,rows:metaNotes[key],tune:tuning(key)})
    }
+   return parts
+  }
+  el('ScoreXML').onclick=()=>{
+   const parts=scoreParts()
    if(!parts.length)return fail(Error('没有可导出的声部'))
    try{
     const xml=window.EchoNotation.ensemble(bars,parts,chartChords())
@@ -1681,13 +1691,19 @@
     const url=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain'}))
     urls.push(url);save(url,trackName(key)+'.txt')
    }
-   el('Midi').onclick=()=>{
-    const key=keyNow(),notes=metaNotes[key]
-    if(!notes?.length)return fail(Error('此轨没有检测到可导出的音符'))
-    const data=transcribedMidi(notes,key==='drums',levelsDB,changes,auto,bpm)
-    const url=URL.createObjectURL(new Blob([data],{type:'audio/midi'}))
-    urls.push(url);save(url,trackName(key)+'.mid')
+   async function exportMidi(ensemble){
+    const key=keyNow(),parts=ensemble?scoreParts():[{key,rows:metaNotes[key]}]
+    if(!parts[0]?.rows?.length)return fail(Error('没有可导出的音符'))
+    try{
+     const {transcribedMidi}=await import('/band-midi.mjs')
+     const data=transcribedMidi(parts,levelsDB,changes,auto,bpm,ensemble)
+     const url=URL.createObjectURL(new Blob([data],{type:'audio/midi'}))
+     save(url,(ensemble?'EchoParty-'+parts.length+'声部':trackName(key))+'.mid')
+     setTimeout(()=>URL.revokeObjectURL(url),60000)
+    }catch{fail(Error('MIDI 导出失败，请核对拍号和声部'))}
    }
+   el('Midi').onclick=()=>exportMidi(false)
+   el('ScoreMidi').onclick=()=>exportMidi(true)
    el('Instrument').onchange()
    const animate=()=>{
     if(closed)return

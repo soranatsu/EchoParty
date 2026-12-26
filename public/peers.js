@@ -48,9 +48,84 @@ setInterval(()=>{
  for(const name of peerRetry.keys())if(!hall.shared.latest.people.includes(name))peerRetry.delete(name)
  handlePeers()
 },2500)
+// ICE may stay "connected" for seconds while media no longer arrives. Confirm
+// real PCM packets over the existing timing channel, separately for each sink.
+// Legacy receivers never advertise support and keep the unwrapped PCM format.
+function micRoute(r,now=()=>performance.now()){
+ const sampled=0x45504d31,probe=0x45505031
+ const pending=new Map()
+ let serial=0,capable=false,blocked=false,good=0,lastGood=-Infinity,lastTry=-Infinity,lastSend=-Infinity
+ let rtt=0,lastAck=-Infinity,switches=0
+ function control(text){
+  const ch=r.control
+  if(ch?.readyState==='open'&&ch.bufferedAmount<2048)try{ch.send(text)}catch{}
+ }
+ function hello(){control('ep-mic/1')}
+ function feedback(text){
+  if(typeof text!=='string'||!text.startsWith('ep-mic'))return false
+  if(text==='ep-mic/1'&&!capable){capable=true;hello();return true}
+  if(text.length>18||!/^ep-mic!\d{1,10}$/.test(text))return true
+  const id=+text.slice(7),at=pending.get(id)
+  if(at==null)return true
+  const time=now(),age=time-at
+  if(age<0||age>1600)return true
+  for(const [key,t] of pending)if(t<=at)pending.delete(key)
+  lastAck=time;rtt=rtt?rtt*.78+age*.22:age
+  if(blocked){
+   // Two distinct, timely round trips are required before resuming direct.
+   good=age>800?0:time-lastGood<700?good+1:1
+   lastGood=time
+   if(good>=2){blocked=false;pending.clear();switches++}
+  }
+  return true
+ }
+ function receive(bytes){
+  if(Object.prototype.toString.call(bytes)!=='[object ArrayBuffer]'||bytes.byteLength<8||bytes.byteLength>4136)return
+  const view=new DataView(bytes),kind=view.getUint32(0)
+  if(kind!==probe&&kind!==sampled)return bytes
+  if(bytes.byteLength<34||bytes.byteLength%2)return
+  control('ep-mic!'+view.getUint32(4))
+  if(kind===sampled)return bytes.slice(8)
+ }
+ function divert(){
+  if(!blocked){blocked=true;switches++;pending.clear();good=0;lastTry=-Infinity}
+ }
+ function send(pcm){
+  const ch=r.mic
+  if(ch?.readyState!=='open'||r.pc.connectionState!=='connected')return false
+  if(!capable){
+   if(ch.bufferedAmount>=4096)return false
+   try{ch.send(pcm);return true}catch{return false}
+  }
+  const time=now()
+  if(time-lastSend>450){pending.clear();good=0;lastTry=-Infinity}
+  lastSend=time
+  const oldest=pending.values().next().value
+  const deadline=Math.min(1550,Math.max(550,3*rtt+220))
+  if(ch.bufferedAmount>=4096||pending.size>=3&&time-oldest>deadline)divert()
+  if(ch.bufferedAmount>=4096)return false
+  try{
+   if(time-lastTry>=(blocked?210:140)){
+    const packet=new Uint8Array(pcm.byteLength+8),view=new DataView(packet.buffer)
+    const id=serial=(serial+1)>>>0
+    view.setUint32(0,blocked?probe:sampled);view.setUint32(4,id)
+    // During fallback the probe contains padding only. Keep the packet size
+    // representative even on a path that passes small keepalives but loses PCM.
+    if(!blocked)packet.set(pcm,8)
+    pending.set(id,time);lastTry=time
+    if(pending.size>16)pending.delete(pending.keys().next().value)
+    ch.send(packet)
+   }else if(!blocked)ch.send(pcm)
+   return !blocked
+  }catch{divert();return false}
+ }
+ return {send,receive,hello,feedback,get blocked(){return blocked},get switches(){return switches},
+  get rtt(){return now()-lastAck<2500?Math.round(rtt):null}}
+}
 function createPeer(name,offer){
  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]})
  const r={pc,ice:[],parts:new Map(),discard}
+ r.voice=micRoute(r)
  peers.set(name,r)
  function signal(data){if(peers.get(name)===r&&s.connected)s.emit('signal',name,data)}
  function channels(ch){
@@ -59,16 +134,23 @@ function createPeer(name,offer){
  r.mic=ch
  ch.onopen=()=>{if(peers.get(name)===r){clearTimeout(watchdog);peerRetry.delete(name)}}
  ch.onclose=()=>{if(peers.get(name)===r)discard()}
- ch.onmessage=({data:b})=>hall.shared.views[hall.shared.mode]?.mic(name,b)
+ ch.onmessage=({data:b})=>{
+  if(peers.get(name)!==r||r.mic!==ch)return
+  const bytes=r.voice.receive(b)
+  if(bytes)hall.shared.views[hall.shared.mode]?.mic(name,bytes)
+ }
  }else if(ch.label==='timing'){
   r.control=ch
   ch.onopen=()=>{
-   if(peers.get(name)!==r||name!==hall.shared.latest?.owner)return
+   if(peers.get(name)!==r)return
+   r.voice.hello()
+   for(const delay of [370,1350])setTimeout(()=>{if(r.control===ch&&peers.get(name)===r)r.voice.hello()},delay)
+   if(name!==hall.shared.latest?.owner)return
    roomTime.probe()
    for(const delay of [230,640])setTimeout(()=>{if(r.control===ch&&peers.get(name)===r)roomTime.probe()},delay)
   }
   ch.onmessage=({data})=>{
-   if(peers.get(name)===r&&r.control===ch&&!roomTime.directMessage(name,ch,data))hall.shared.quickControl?.(name,data)
+   if(peers.get(name)===r&&r.control===ch&&!r.voice.feedback(data)&&!roomTime.directMessage(name,ch,data))hall.shared.quickControl?.(name,data)
   }
  }else if(ch.label==='file'){
  r.file=ch
@@ -154,7 +236,7 @@ function transmit(uid,buffer,pitch,at,stamp,mix){
  if(!s.connected||s.recovery&&s.recovery.state!=='online')return
  const sent=[]
  let data
- for(const [name,r] of peers)if(r.mic?.readyState==='open'&&r.pc.connectionState==='connected'&&r.mic.bufferedAmount<4096){
+ for(const [name,r] of peers)if(r.mic?.readyState==='open'&&r.pc.connectionState==='connected'&&a.people.includes(name)&&!a.reconnecting?.includes(name)){
   if(!data){
    data=new Uint8Array((mix?32:24)+buffer.byteLength)
    const dv=new DataView(data.buffer)
@@ -163,12 +245,12 @@ function transmit(uid,buffer,pitch,at,stamp,mix){
    if(mix){dv.setUint32(24,mix[0]);dv.setFloat32(28,mix[1])}
    data.set(new Uint8Array(buffer),mix?32:24)
   }
-  try{r.mic.send(data);sent.push(name)}catch{}
+  if(r.voice.send(data))sent.push(name)
  }
  if(sent.length>=a.people.length-1){voiceRelay.resetSend();return}
  if(!s.connected||voiceRelay.send(uid,new Int16Array(buffer),pitch,at,sent,stamp,mix))return
- if(uid)s.volatile.emit('voice',uid,hall.wire(buffer),pitch,at,sent,stamp,mix)
- else s.volatile.emit('screenVoice',hall.wire(buffer),sent,stamp)
+ if(uid)emitLive(s,'voice',uid,hall.wire(buffer),pitch,at,sent,stamp,mix)
+ else emitLive(s,'screenVoice',hall.wire(buffer),sent,stamp)
 }
 async function directFile(x,url,abort){
  if(!url.startsWith('/audio/')||x.biliAudio&&url==='/audio/'+x.file&&!localFiles.has(x.file))return

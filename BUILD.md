@@ -98,3 +98,24 @@ node check-rejoin-web.cjs --direct
 在含 NumPy、SciPy 和 SoundFile 的 Python 环境下运行 `python check-transcription.py` 和 `python check-stem-device.py`。后者用模拟设备故障验证中途改用 CPU 后的重试和时间连续性。已在本机安装六轨模型并准备好 Windows 运行时的开发者，还可以运行 `node check-practice-source.cjs --full` 验证从音轨复用到分轨、导出和工程重开的流程。合成测试只验证给定输入。
 
 Windows 默认发布流程要求受信任的代码签名证书。为生成明确标注的未签名版本，可以指定 `-UnsignedRelease` 和空目录中的完整版本文件名。该选项不关闭 Windows 安全检查，未签名包的 SHA-256 仅用于校验文件内容。
+
+## 1.2.7 复核
+
+以下用例都可以在本机运行。浏览器测试使用 Chrome 的独立临时配置和生成的测试音。先完成上述依赖安装和两次网站构建，网页联机用例还需要 Miniflare。
+
+```sh
+node check-voice-transport.cjs
+node check-voice-route.cjs
+node check-voice-route.cjs --web
+node check-rejoin-web.cjs --silent
+node check-personal.js
+node check-update-recovery.cjs
+node check-band-midi.cjs
+node check-practice-source.cjs
+python check-harmonics.py
+```
+
+- 语音测试保持 WebRTC 连接正常，单独截断一个听众收到的语音，检查中继接管和直连恢复。另一名听众持续使用直连。上行中断测试会让下行聊天继续到达。这里测的是软件调度和恢复过程，耳机和声卡的实际延迟需另测。
+- 更新测试使用临时文件，模拟下载地址过期、失败重试、取消、限流和校验失败。不会替换或重启客户端。
+- 读谱测试下载并解析单轨和多轨 MIDI，核对速度变化、拍号、跨拍时长、鼓通道、双吉他合并与重叠音符的结束位置，并比对 MusicXML 的声部数。单轨使用 SMF 0，总谱使用 SMF 1，时间基准为每四分音符 960 tick。分组另存为 MIDI 标记，导入软件对标记的显示方式可能不同。
+- 吉他测试在独立合成的单音、五度、八度和十二度事件上比较音高集合。每个事件取中间 15 帧，出现至少 6 帧的音高计入预测。可用 `python check-harmonics.py . 381552 50` 输出指定目录和种子下的结果。它不衡量真实歌曲分离质量。

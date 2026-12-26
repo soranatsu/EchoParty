@@ -11,10 +11,15 @@ function install(server,key,origin){
  if(url.protocol!=='https:'||url.origin!==origin)throw Error('Set ECHO_RELAY_URL to an HTTPS origin without trailing slash')
  const rooms=new Map()
  const sockets=new WS.WebSocketServer({noServer:true,maxPayload:LIMIT,perMessageDeflate:false})
- const send=(socket,value)=>{if(socket?.readyState===WS.OPEN){
-  if(socket.bufferedAmount>LIMIT*2)return socket.terminate()
-  socket.send(Buffer.isBuffer(value)?value:JSON.stringify(value))
- }}
+ function send(socket,value){
+  if(socket?.readyState!==WS.OPEN)return false
+  const data=Buffer.isBuffer(value)||typeof value==='string'?value:JSON.stringify(value)
+  if(socket.bufferedAmount+Buffer.byteLength(data)>LIMIT*2){
+   socket.terminate()
+   return false
+  }
+  try{socket.send(data);return true}catch{socket.terminate();return false}
+ }
  function frame(id,data){
   const packet=Buffer.allocUnsafe(4+data.length)
   packet.writeUInt32BE(id);data.copy(packet,4);return packet
@@ -27,6 +32,7 @@ function install(server,key,origin){
    const c=channels.get(id)
    if(!c)return
    clearTimeout(c.timer);channels.delete(id)
+   if(c.drain)c.res.removeListener('drain',c.drain)
    if(notify)send(host,{op:'end',id})
    c.ws?.close()
    if(c.res&&!c.res.destroyed){
@@ -36,24 +42,35 @@ function install(server,key,origin){
   }
   function drop(){
    if(rooms.get(token)!==room)return
-   rooms.delete(token)
+   clearInterval(check);rooms.delete(token)
    for(const id of channels.keys())end(id)
    host.close()
   }
   let last=Date.now()
   const check=setInterval(()=>{if(Date.now()-last>50000)host.terminate()},16000)
   host.on('ping',()=>last=Date.now())
-  host.on('close',()=>{clearInterval(check);drop()})
+  host.on('close',drop)
   host.on('error',drop)
   host.on('message',(data,binary)=>{
    if(rooms.get(token)!==room)return
    try{
     if(binary){
      const id=data.readUInt32BE(),c=channels.get(id)
-     if(c?.ws)send(c.ws,data.subarray(4))
-     else if(c?.res?.headersSent&&!c.res.write(data.subarray(4))&&!c.paused){
-      c.paused=true;send(host,{op:'pause',id})
-      c.res.once('drain',()=>{c.paused=false;send(host,{op:'resume',id})})
+     if(c?.ws){
+      if(!send(c.ws,data.subarray(4)))end(id,true)
+     }else if(c?.res?.headersSent){
+      if(c.res.destroyed||c.res.writableLength+data.length-4>LIMIT*2){
+       c.res.destroy();end(id,true);return
+      }
+      c.timer.refresh()
+      if(!c.res.write(data.subarray(4))&&!c.drain){
+       c.drain=()=>{
+        c.drain=null
+        if(channels.get(id)===c)send(host,{op:'resume',id})
+       }
+       c.res.once('drain',c.drain)
+       send(host,{op:'pause',id})
+      }
      }
      return
     }
@@ -62,9 +79,9 @@ function install(server,key,origin){
     const c=channels.get(id)
     if(!c)return
     if(op==='end')return end(id)
-    if(op==='text'&&c.ws)c.ws.send(text)
+    if(op==='text'&&c.ws&&(typeof text!=='string'||!send(c.ws,text)))return end(id,true)
     if(op==='reply'&&c.res&&!c.res.headersSent){
-     clearTimeout(c.timer)
+     c.timer.refresh()
      for(const [k,v] of headers)if(['content-type','content-range','accept-ranges','set-cookie','x-frame-options','x-content-type-options','cross-origin-resource-policy'].includes(k))c.res.appendHeader(k,v)
      c.res.writeHead(status)
     }
@@ -102,10 +119,19 @@ function install(server,key,origin){
   const cancel=()=>room.end(id,true)
   if(socket)return sockets.handleUpgrade(req,socket,head,ws=>{
    room.channels.set(id,{ws});send(room.host,{...msg,op:'ws'})
-   ws.on('message',(data,bin)=>send(room.host,bin?frame(id,data):{op:'text',id,data:data.toString()}))
+   ws.on('message',(data,bin)=>{
+    if(room.channels.get(id)?.ws!==ws)return
+    // Leave space for the channel id / text envelope at the receiving host.
+    const body=bin?frame(id,data):JSON.stringify({op:'text',id,data:data.toString()})
+    if(Buffer.byteLength(body)>LIMIT||!send(room.host,body))cancel()
+   })
    ws.on('close',cancel);ws.on('error',cancel)
   })
-  room.channels.set(id,{res,timer:setTimeout(cancel,90000)})
+  const timer=setTimeout(()=>{
+   if(res.headersSent)res.destroy()
+   cancel()
+  },90000)
+  room.channels.set(id,{res,timer})
   send(room.host,{...msg,op:'http'})
   req.on('data',data=>{if(room.channels.has(id))send(room.host,frame(id,data))})
   req.on('end',()=>{if(room.channels.has(id))send(room.host,{op:'finish',id})})

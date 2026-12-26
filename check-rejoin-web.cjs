@@ -33,7 +33,7 @@ const base='https://echoparty.pages.dev/',live=process.argv.includes('--live')
      w.on('message',d=>{if(!w.silent)sock.send(d.toString())})
      w.on('error',e=>console.log(e.name))
      w.on('close',code=>sock.close({code:code===1006?1011:code}).catch(()=>{}))
-     sock.onMessage(m=>{if(w.silent)return;w.readyState===1?w.send(m):w.once('open',()=>w.send(m))})
+     sock.onMessage(m=>{if(w.silent||w.muteUp)return;w.readyState===1?w.send(m):w.once('open',()=>w.send(m))})
      sock.onClose((code)=>{if(code===4101)w.terminate();else w.close()})
     })
    }
@@ -154,8 +154,22 @@ const base='https://echoparty.pages.dev/',live=process.argv.includes('--live')
     await g.waitForFunction(()=>s.connected&&s.recovery?.state==='online'&&playing)
     await h.waitForFunction(()=>a.choir.length===1&&network.delay(a.choir[0])>0)
     assert.deepEqual(await Promise.all([h,g].map(signature)),initial)
-    assert(detected<=12000)
+    assert(detected<=7000)
     console.log('Silent relay detected and restored ms',detected,Date.now()-before)
+    phase='uplink only'
+    const oneWay=g.socket,begin=Date.now()
+    oneWay.muteUp=true
+    await g.evaluate(()=>roomTime.ping())
+    const notify=setInterval(()=>h.evaluate(()=>s.emit('chat','downlink-only')).catch(()=>{}),750)
+    try{await g.waitForFunction(()=>s.recovery?.state==='retry')}finally{clearInterval(notify)}
+    const elapsed=Date.now()-begin
+    await g.waitForFunction(()=>s.connected&&s.recovery?.state==='online'&&playing)
+    await h.waitForFunction(()=>a.choir.length===1&&network.delay(a.choir[0])>0)
+    assert((await g.evaluate(()=>hall.shared.log.filter(x=>x[1]==='downlink-only').length))>=3)
+    assert(elapsed<=7100)
+    assert.notEqual(oneWay,g.socket)
+    assert.deepEqual(await Promise.all([h,g].map(signature)),initial)
+    console.log('Uplink stalled during chat, detected and restored ms',elapsed,Date.now()-begin)
     phase='wifi handoff'
     // Model a route change where the old WebSocket never reports onclose.
     const stale=g.socket

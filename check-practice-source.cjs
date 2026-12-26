@@ -87,9 +87,15 @@ Object.assign(process.env,{TESTING:'1',PORT:'16672',TLS_PORT:'16673',BIND:'127.0
    await track('Test video.wav',testFile)
    await library('put','band-folder/'+prefix(),root)
   })
+  // A pending duplicate for the same catalogue id must not block a full
+  // local file or submit it again after the KTV task completes.
+  await p.evaluate(()=>window.trackPracticeSource({id:123456},new Promise(r=>window.finishSlow=r)))
   await select()
   await p.waitForFunction(()=>$('bandProgress').value===10||!$('bandRetry').hidden)
   assert.equal(await p.locator('#bandRetry').isVisible(),false,await p.innerText('#bandHint'))
+  await p.evaluate(()=>window.finishSlow({id:123456}))
+  await p.waitForTimeout(200)
+  console.log('Selected a complete library copy while KTV was waiting')
   await exit()
   assert.deepEqual(requests.splice(0),['/band/start'])
   await p.click('#bandRoom')
@@ -253,7 +259,10 @@ Object.assign(process.env,{TESTING:'1',PORT:'16672',TLS_PORT:'16673',BIND:'127.0
    a.lineup.push(x)
    readyMedia.set(x.uid,{audioBlob:window.testFile,ready:true,urls:[],abort:new AbortController()})
   })
+  await p.evaluate(()=>window.trackPracticeSource({id:123456},new Promise(r=>window.finishDuplicate=r)))
   await select()
+  await p.waitForFunction(()=>$('bandProgress').value===10)
+  await p.evaluate(()=>window.finishDuplicate({id:123456}))
  }
  await p.waitForFunction(()=>$('bandProgress').value>0||$('bandError').textContent,null,{timeout:70000})
  if(full){

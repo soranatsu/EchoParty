@@ -75,14 +75,23 @@ function idle(){
  tick(4700);assert(api.connected)
  api.timeout(3800).emit('syncPing',err=>{if(err)lost++})
  tick(2400);socket.reply('ep:pong');tick(1400)
- assert.equal(pings,7);assert(api.connected)
- // With a real half-open connection the probes time out within 8.3 s from the request.
+ assert.equal(pings,8);assert(api.connected)
+ // An ACK which arrives after the fast probe still demonstrates a return path.
  api.timeout(3800).emit('syncPing',err=>{if(err)lost++})
- tick(3800);assert.equal(pings,8)
- tick(4499);assert(api.connected)
- tick(2);assert(!api.connected);assert.equal(lost,3)
- tick(1000);socket.onopen();socket.reply(hello);assert(api.connected)
- console.log('Active room: delayed reply, concurrent voice traffic, 8300 ms silent failure, resumed original seat OK')
+ const id=JSON.parse(socket.last)[1]
+ tick(2000);socket.reply(JSON.stringify(['ack',id,now]));tick(3600)
+ assert.equal(pings,9);assert(api.connected);assert.equal(lost,2)
+ // The downstream still delivers messages, but nothing sent is acknowledged.
+ for(const inbound of [false,true]){
+  const prev=pings
+  api.timeout(3800).emit('syncPing',err=>{if(err)lost++})
+  for(let i=0;i<9;i++){tick(500);if(inbound)socket.reply('["chat","test","still receiving"]')}
+  tick(499);assert.equal(pings,prev+1);assert(api.connected)
+  tick(2);assert(!api.connected)
+  tick(1000);socket.onopen();socket.reply(hello);assert(api.connected)
+ }
+ assert.equal(lost,4)
+ console.log('Round trip: late ACK survived. Silent and uplink-only failures both detected at 5000 ms, seat restored')
  // The connection survives a Wi-Fi switch syntactically but its route is gone.
  // A quick switch used to skip the liveness check until the next regular ping.
  const before=pings

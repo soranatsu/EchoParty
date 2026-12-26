@@ -29,6 +29,24 @@ function speechSampler(rate){
   return pcm
  }
 }
+// Socket.IO can mark a WebSocket unwritable for a single microtask between
+// the JSON header and its binary attachment. Preserve short encoder bursts
+// without carrying a backlog across a disconnect. The website adapter already
+// bounds its own WebSocket queue and does not expose Engine.IO.
+function emitLive(socket,op,...args){
+ if(!socket.connected||socket.recovery&&socket.recovery.state!=='online')return false
+ const engine=socket.io?.engine,transport=engine?.transport
+ if(!engine?.writeBuffer||transport?.name!=='websocket'){
+  if(transport?.writable===false)return false
+  socket.volatile.emit(op,...args)
+  return true
+ }
+ const ws=transport.ws
+ if(engine.readyState!=='open'||engine._hasPingExpired?.()||ws?.readyState!==1||
+    engine.writeBuffer.length>=24||ws.bufferedAmount>=12288)return false
+ socket.emit(op,...args)
+ return true
+}
 // Compress only the relay leg. Direct peers, recording, monitors and pitch detection keep their PCM.
 const voiceRelay=(()=>{
  const decoderConfig={codec:'opus',numberOfChannels:1,sampleRate:48000}
@@ -82,7 +100,7 @@ const voiceRelay=(()=>{
     if(!s.connected||!valid(uid,me))return
     const bytes=new Uint8Array(chunk.byteLength)
     chunk.copyTo(bytes)
-    s.volatile.emit('opus',uid,hall.wire(bytes.buffer),f.pitch,f.at,f.sent,f.stamp,f.mix)
+    emitLive(s,'opus',uid,hall.wire(bytes.buffer),f.pitch,f.at,f.sent,f.stamp,f.mix)
    },error:()=>{if(encoder===enc)fallback()}
   })
   enc.configure({...encodeConfig,bitrate:uid?64000:40000})

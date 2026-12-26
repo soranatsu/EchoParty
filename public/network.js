@@ -2,11 +2,18 @@
 const network=(()=>{
  const lanes=new Map(),remote=new Map(),sources=new Set()
  function schedule(name,now,duration,stamp,direct,mix){
-  const timing=a?.mode==='ktv'?audience.observe(name,mix,duration,direct):null
   let lane=lanes.get(name)
   const gap=lane?now-lane.arrival:0
-  if(!lane||now-lane.arrival>1.5||lane.direct!==direct){
-   lane={arrival:now,duration,jitter:0,next:0}
+  // A slower relay can still deliver queued packets after a newer direct block.
+  // Do not let those packets rewind playout, delay estimates or audience sync.
+  if(lane&&gap<.4&&lane.direct!==direct){
+   if(mix&&lane.mix&&mix[0]===lane.mix[0]?mix[1]<lane.mix[1]-.004:
+      stamp&&lane.stamp&&stamp<lane.stamp-4)return null
+  }
+  const timing=a?.mode==='ktv'?audience.observe(name,mix,duration,direct):null
+  if(!lane||gap>1.5||lane.direct!==direct){
+   // Do not overlap the tail that is already scheduled on the previous path.
+   lane={arrival:now,duration,jitter:0,next:gap<=1.5&&lane?lane.next:0,skips:lane?.skips}
    lanes.set(name,lane)
   }else{
    const variation=Math.min(.15,Math.abs(now-lane.arrival-lane.duration))
@@ -55,6 +62,7 @@ const network=(()=>{
    if(lane.next<now+.002)lane.next=now+(!direct&&gap>.075?.009:lane.target)
   }
   const at=lane.next
+  lane.stamp=stamp;lane.mix=mix
   lane.next+=duration
   return at
  }
@@ -169,7 +177,8 @@ const network=(()=>{
   const directPath=name=>{
    const lane=lanes.get(name)
    if(lane&&performance.now()-lane.last<1500)return lane.direct
-   return peers.get(name)?.mic?.readyState==='open'&&peers.get(name).pc.connectionState==='connected'
+   const peer=peers.get(name)
+   return peer?.mic?.readyState==='open'&&peer.pc.connectionState==='connected'&&!peer.voice?.blocked
   }
   const route=name=>directPath(name)?direct+' · PCM':(a.remote?.includes(name)||a.remote?.includes(me)?relay:L('房主转发','房主轉發','ホスト','Host'))+' · '+pcm
   const ktv=a.mode==='ktv'
@@ -195,7 +204,10 @@ const network=(()=>{
    const extra=[]
    const cut=skipped(name)
    if(cut)extra.push(L('近 10 秒跳过','近 10 秒略過','直近10秒のスキップ','Skipped in 10 s')+' '+ms(cut))
-   const ch=peers.get(name)?.control
+   const peer=peers.get(name),out=peer?.voice,ch=peer?.control
+   if(out?.blocked)extra.push(L('语音发送已转中继，直连恢复后自动切回','語音傳送已轉中繼，直連恢復後自動切回','送信は中継中。復旧後に直接接続へ戻ります','Sending via relay until the direct link recovers'))
+   else if(Number.isFinite(out?.rtt))extra.push(L('语音直连往返','語音直連往返','音声直結の往復','Direct media RTT')+' '+ms(out.rtt))
+   if(out?.switches)extra.push(L('语音切换','語音切換','音声切替','Voice switches')+' × '+out.switches)
    if(ch?.readyState==='open'&&(name===a.owner||me===a.owner)&&!a.reconnecting?.includes(name)){
     const path=hall.shared.playbackPath
     const fast=name===a.owner&&Date.now()-path?.at<30000

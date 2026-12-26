@@ -179,68 +179,122 @@ function paintMvOptions(data){
  }
 }
 
-const updates={busy:false,asset:null,message:'',views:new Set()}
+// Shared across the two retained views, including progress and cancellation.
+const updates=hall.shared.updates??={busy:false,asset:null,message:'',views:new Set(),until:0}
 function updateMenu(panel){
  const box=document.createElement('div')
  box.className='biliSession'
  const check=document.createElement('button'),download=document.createElement('button'),status=document.createElement('small')
+ const track=document.createElement('progress')
+ track.max=100;track.id='updateProgress'
+ track.setAttribute('aria-label',L('新版下载进度','新版下載進度','ダウンロード進捗','Update progress'))
  status.setAttribute('role','status')
  check.type=download.type='button'
  check.id='checkUpdate';download.id='downloadUpdate'
- check.textContent=L('检查更新','檢查更新','更新を確認','Check updates')
- download.textContent=L('下载新版','下載新版','ダウンロード','Download update')
  const git=document.createElement('a')
  git.href='https://github.com/soranatsu/EchoParty/releases/latest'
  git.textContent='GitHub ↗';git.target='_blank';git.rel='noopener noreferrer'
  git.style.color='#82caff'
- box.append(check,download,git,status);panel.append(box)
+ box.append(check,download,git,track,status);panel.append(box)
  function render(){
   if(!box.isConnected){updates.views.delete(render);return}
-  status.textContent=updates.message||'EchoParty · v1.2.6'
-  check.disabled=download.disabled=updates.busy
+  const left=Math.max(0,Math.ceil((updates.until-Date.now())/1000))
+  status.textContent=updates.message||'EchoParty · v1.2.7'
+  check.textContent=left?L('稍后重试','稍後重試','再試行','Retry')+' · '+left+' s':L('检查更新','檢查更新','更新を確認','Check updates')
+  check.disabled=updates.busy||left>0
+  track.hidden=!updates.transfer;track.value=updates.progress||0
+  download.disabled=updates.transfer?updates.transfer.signal.aborted:check.disabled
   download.hidden=!updates.asset?.newer
-  download.textContent=updates.asset?.ready?L('重启并更新','重啟並更新','再起動して更新','Restart and update'):L('下载新版','下載新版','ダウンロード','Download update')
+  download.textContent=updates.transfer?L('取消下载','取消下載','中止','Cancel download'):
+   updates.asset?.ready?L('重启并更新','重啟並更新','再起動して更新','Restart and update'):L('下载新版','下載新版','ダウンロード','Download update')
+  clearTimeout(render.timer)
+  if(left)render.timer=setTimeout(render,1000)
  }
- updates.views.add(render);render()
+ updates.views.add(render)
+ for(const fn of updates.views)fn()
  const paint=text=>{updates.message=text;for(const fn of updates.views)fn()}
+ function failure(code,wait){
+  if(code===429)updates.until=Date.now()+Math.min(86400,Math.max(1,+wait||60))*1000
+  throw Error(String(code))
+ }
  const request=async(op,body={})=>{
-  const res=await fetch('/desktop-update/'+op,{method:'POST',headers:{'x-echo':'update','Content-Type':'application/json'},body:JSON.stringify(body)})
-  if(!res.ok)throw Error(String(res.status))
+  const res=await fetch('/desktop-update/'+op,{method:'POST',headers:{'x-echo':'update','Content-Type':'application/json'},body:JSON.stringify(body),signal:updates.transfer?.signal})
+  if(!res.ok)failure(res.status,res.headers.get('retry-after'))
   return res
  }
  async function run(task){
-  if(updates.busy)return
+  if(updates.busy||Date.now()<updates.until)return
   updates.busy=true
-  try{await task()}catch(e){paint(({'429':'GitHub 发布页暂时限流，请稍后重试或打开 GitHub 下载','422':'当前发布缺少适配的文件或校验值','409':'更新状态已变化，请重新检查','403':'请在本机客户端操作','401':'请重新登录','502':'无法连接 GitHub，请检查网络后重试','hash':'安装包校验失败，请重新下载'})[e.message]||L('更新失败，请重试或前往 GitHub 下载','更新失敗，請重試','更新できません。再試行してください','Update failed. Retry or visit GitHub.'))}
-  finally{updates.busy=false;paint(updates.message)}
+  try{await task()}catch(e){
+   if(updates.transfer?.signal.aborted)paint(L('已取消下载。可随时重新下载。','下載已取消。','中止しました。','Download cancelled.'))
+   else paint(({
+    '429':L('GitHub 暂时限流，倒计时结束后可重试。','GitHub 暫時限流。','GitHub の制限中です。','GitHub rate limit. Retry when the timer ends.'),
+    '422':updates.transfer?L('安装包校验失败，未安装。','安裝包驗證失敗。','検証に失敗しました。','Update verification failed.'):'当前发布缺少适配的文件或校验值',
+    '409':'更新状态已变化，请重新检查','403':'请在本机客户端操作','401':'请重新登录',
+    '502':L('暂时无法连接 GitHub，请稍后重试。','無法連線 GitHub。','GitHub に接続できません。','GitHub is unavailable. Please retry.'),
+    '507':L('无法写入更新文件，请检查磁盘空间和软件目录的写入权限。','請檢查儲存空間和寫入權限。','空き容量と書き込み権限を確認してください。','Check free space and write access to the app folder.')
+   })[e.message]||L('更新失败，请重试或前往 GitHub 下载','更新失敗，請重試','更新できません。再試行してください','Update failed. Retry or visit GitHub.'))
+  }finally{updates.transfer=null;updates.busy=false;paint(updates.message)}
  }
  check.onclick=()=>run(async()=>{
-  updates.asset=null;paint('GitHub …')
+  updates.asset=null;paint(L('正在检查 GitHub 发布版…','正在檢查新版…','更新を確認中…','Checking GitHub Releases…'))
   const x=updates.asset=await (await request('check')).json()
   paint('v'+x.current+(x.newer?' → v'+x.version+' · '+Math.ceil(x.size/1048576)+' MiB':' · '+L('已是最新版','已是最新版','最新版です','Up to date')))
-  if(x.ready)paint('v'+x.version+' · 已校验，重启后更新')
+  if(x.ready)ready(x)
   else if(x.newer&&x.stage)await receive(x)
  })
- download.onclick=()=>run(async()=>{
-  const x=updates.asset
-  if(x.ready){await request('install',{name:x.name});return}
-  await receive(x)
- })
+ download.onclick=()=>{
+  if(updates.transfer){updates.transfer.abort();paint(updates.message);return}
+  run(async()=>{
+   const x=updates.asset
+   if(x.ready){await request('install',{name:x.name});return}
+   await receive(x)
+  })
+ }
+ function ready(x){
+  x.ready=true
+  paint('v'+x.version+' · '+L('已校验。重启会结束当前房间。','已驗證，重啟會結束房間。','検証済み。再起動するとルームが終了します。','Verified. Restarting will end this room.'))
+ }
  async function receive(x){
-  paint(x.name+' · 0%')
-  const reader=(await request('download',{name:x.name})).body.getReader()
+  updates.transfer=new AbortController()
+  updates.progress=-1
+  const progress=n=>{
+   const pct=Math.floor(n*100/x.size)
+   if(updates.progress===pct)return
+   updates.progress=pct
+   paint('v'+x.version+' · '+pct+'% · '+(n/1048576).toFixed(1)+' / '+(x.size/1048576).toFixed(1)+' MiB')
+  }
+  progress(0)
+  const reader=(await request(x.stage?'prepare':'download',{name:x.name})).body.getReader()
+  if(x.stage){
+   const decoder=new TextDecoder()
+   let text='',ok=false
+   for(;;){
+    const {done,value}=await reader.read()
+    text+=done?decoder.decode()+'\n':decoder.decode(value,{stream:true})
+    const rows=text.split('\n');text=rows.pop()
+    for(const row of rows)if(row){
+     const part=JSON.parse(row)
+     if(part.error)failure(part.error,part.wait)
+     if(part.received)progress(part.received)
+     if(part.ready&&part.digest===x.digest)ok=true
+    }
+    if(done)break
+   }
+   if(!ok)failure(502)
+   updates.transfer.signal.throwIfAborted()
+   return ready(x)
+  }
   const bytes=new Uint8Array(x.size)
-  let n=0,last=0
+  let n=0
   for(;;){
    const {done,value}=await reader.read()
    if(done)break
-   bytes.set(value,n);n+=value.length
-   const pct=Math.floor(n*100/x.size)
-   if(last!==pct){last=pct;paint(x.name+' · '+pct+'%')}
+   bytes.set(value,n);n+=value.length;progress(n)
   }
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('')
-  if(n!==x.size||hash!==x.digest)throw Error('hash')
-  if(x.stage){x.ready=true;paint('v'+x.version+' · 已校验，点击重启并更新');return}
+  if(n!==x.size||hash!==x.digest)failure(422)
+  updates.transfer.signal.throwIfAborted()
   const link=document.createElement('a')
   link.href=URL.createObjectURL(new Blob([bytes]));link.download=x.name
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),120000)

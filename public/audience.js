@@ -19,7 +19,7 @@ const audience=(()=>{
  const viaDesktop=name=>typeof webRoom==='undefined'&&a.remote?.includes(name)&&a.remote.includes(me)
  function estimate(name,device){
   const peer=peers.get(name)
-  const direct=peer?.mic?.readyState==='open'&&peer.pc.connectionState==='connected'
+  const direct=peer?.mic?.readyState==='open'&&peer.pc.connectionState==='connected'&&!peer.voice?.blocked
   const internet=a.remote?.includes(name)||a.remote?.includes(me)
   const relay=(network.rtt(name)??(a.remote?.includes(name)?300:0))+(roomTime.rtt()??(a.remote?.includes(me)?300:0))
   // With a desktop host, two remote singers/listeners traverse the uplink

@@ -85,6 +85,16 @@ def frames(samples,rate,piano=False,contours=None,low=40,envelopes=None):
     for multiple,step,amount in [(2,12,.46),(3,19,.41),(4,24,.37),(5,28,.30),(6,31,.25)]:
         cents=np.abs(1200*np.log2(center[:,step:]/(multiple*center[:,:-step])))
         penalty=amount*np.clip((36-cents)/18,.25,1.)
+        if multiple in (2,3) and not piano:
+            # A second string a near-octave or twelfth above a ringing note can
+            # lose its own fundamental to the harmonic penalty. Look for a
+            # second series, including both the second and third partials.
+            lo=np.maximum(.12,fundamental[:,:-step])
+            hi=p[:,step:,:]
+            support=np.minimum(np.minimum(hi[:,:,0]/.38,hi[:,:,1]/.22),hi[:,:,2]/.17)/lo
+            detached=np.clip((cents-2.0)/4.0,0.,1.)
+            qualified=median_filter(np.clip((support-.50)/.64,0.,1.)*detached,(5,1))
+            penalty*=1-.62*qualified
         strength[:,step:]=np.maximum(0,strength[:,step:]-penalty*strength[:,:-step])
     # Relative local floor follows dynamics. Require energy above nearby leakage.
     floor=maximum_filter1d(strength.max(axis=1),size=21)
