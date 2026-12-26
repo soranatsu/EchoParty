@@ -61,3 +61,21 @@ module.exports=function relayFlow(socket){
  }
  return {attach,close}
 }
+// A complete binary Socket.IO event consists of a header and a payload. The
+// volatile flag drops the *next* event while either part is being written.
+// A relay can deliver several singers' packets in the very same event-loop
+// turn. Let Engine.IO drain such bursts in order, with no offline replay.
+module.exports.forwardVoice=function forwardVoice(peer,event,...args){
+ if(!peer?.connected||peer.conn?.readyState!=='open')return false
+ const {transport,writeBuffer}=peer.conn
+ if(transport.name!=='websocket'){
+  if(!transport.writable)return false
+  peer.volatile.emit(event,...args)
+  return true
+ }
+ // Bound the transient backlog per receiver. 40 Opus frames cover up to
+ // 800 ms from a single singer. Never build a second application queue.
+ if(writeBuffer.length>=80||transport.socket?.bufferedAmount>=32768)return false
+ peer.emit(event,...args)
+ return true
+}

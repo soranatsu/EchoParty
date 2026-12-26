@@ -272,7 +272,7 @@ async function webApi(u,env,req){
  return json({},{status:404})
 }
 // BEGIN PUBLIC CAPTIONS
-const guestTypes={"ktv":"application/vnd.echoparty.view1-bc24d3f1923adefba5b3b58d9bdf5c5fa7ecc86f0c54d331f0a2809bf7be7348+json","watch":"application/vnd.echoparty.view1-aca4dc05e8e21f270134a418ab3bac1775824864e9dad2da97aabffd6ec1999e+json"}
+const guestTypes={"ktv":"application/vnd.echoparty.view1-3088566d6a6205a90012543fc20af4d6ed96cb8e6d90d3ae8e584e59ab596966+json","watch":"application/vnd.echoparty.view1-4b28a6a790803bb51da58697bff005731d5a22f0311c17a6ce85037e54291216+json"}
 function renderGuest(html,mode,guest){
  let boot=''
  if(guest){
@@ -313,6 +313,7 @@ async function captions(bv,part,get,preferred=''){
  for(const item of candidates.sort((a,b)=>rank(a)-rank(b)).slice(0,3)){
   const url=captionURL(item,d,cid)
   if(!url)continue
+  // Shared with the Pages build. Both runtimes expose 3xx to the .ok check in manual mode.
   const resp=await fetch(url,{signal:AbortSignal.timeout(5500),redirect:'manual'}).catch(()=>null)
   if(!resp?.ok||Number(resp.headers.get('content-length'))>4e6)continue
   const data=await resp.json().catch(()=>null)

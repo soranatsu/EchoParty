@@ -5,6 +5,7 @@ const audience=(()=>{
  const limit=1.2
  const reserveValues=[0,300,750]
  let extra=reserveValues.includes(+localStorage.audienceReserve)?+localStorage.audienceReserve:0
+ let startupUntil=0,startupFloor=0
  let target=0,holdUntil=0,timer=0,lastPlan=0,enabled=localStorage.audienceSync!=='off'
  const watching=()=>enabled&&hall.active()&&playing&&!!t&&!mine()&&!stream&&!a.choir?.includes(me)&&(!t.bv||videoBridge)
  const offset=()=>watching()?target:0
@@ -12,14 +13,23 @@ const audience=(()=>{
  const remaining=()=>watching()?Math.max(0,(holdUntil-performance.now())/1000):0
  const clock=()=>Math.max(0,offset()?Math.max(cue(),pos()-target):pos())
  function reset(keepMeasurements=false){
-  clearTimeout(timer);timer=holdUntil=target=lastPlan=0
+  clearTimeout(timer);timer=holdUntil=target=lastPlan=startupUntil=startupFloor=0
   if(!keepMeasurements)profiles.clear()
  }
+ const viaDesktop=name=>typeof webRoom==='undefined'&&a.remote?.includes(name)&&a.remote.includes(me)
  function estimate(name,device){
   const peer=peers.get(name)
   const direct=peer?.mic?.readyState==='open'&&peer.pc.connectionState==='connected'
   const internet=a.remote?.includes(name)||a.remote?.includes(me)
   const relay=(network.rtt(name)??(a.remote?.includes(name)?300:0))+(roomTime.rtt()??(a.remote?.includes(me)?300:0))
+  // With a desktop host, two remote singers/listeners traverse the uplink
+  // twice. Before any observations exist, allow for delivery in bursts. Never
+  // apply that extra to direct peers, the host or a single-hop web room.
+  const twoLegs=!direct&&viaDesktop(name)
+  if(twoLegs&&relay>240){
+   const reserve=Math.min(.98,.105+relay/2000+Math.min(.42,(relay-240)/1000))
+   return Math.min(limit,device/1000+reserve)
+  }
   return Math.min(limit,device/1000+(direct ? .07 : internet?Math.min(.65,.105+relay/2000):.095))
  }
  function plan(initial=false){
@@ -39,6 +49,10 @@ const audience=(()=>{
   }
   // Rise quickly under real congestion. A small hysteresis and slow release
   // keep a single late datagram from making the accompaniment hunt for tempo.
+  if(initial){
+   startupFloor=need
+   startupUntil=now+1950
+  }else if(need&&now<startupUntil)need=Math.max(need,startupFloor)
   if(need)need=Math.min(limit,need+extra/1000)
   if(initial||need>target+.009)target=need
   else if(need<target-.025)target=Math.max(need,target-(target-need>.08 ? .072 : .036)*elapsed)
@@ -47,7 +61,7 @@ const audience=(()=>{
  function required(p,now){
   // Ignore a single stall. When the same route stalls repeatedly, keep a
   // modest reserve across the bursts, then release it as the link recovers.
-  const margin=!extra&&p.until>now?p.reserve:0
+  const margin=!extra&&p.until>now?Math.min(p.batched?.08:.116,p.reserve):0
   return Math.min(limit,p.need+margin)
  }
  function begin(){
@@ -120,14 +134,18 @@ const audience=(()=>{
   // One fresh observation per arrival interval. A stall can release 30 old
   // packets in a single callback burst; they do not represent 30 slow trips.
   if(now-p.bucket>=15){
-   p.bucket=now;p.ages.push({time:now,age:Math.max(0,age)})
+   p.bucket=now;p.ages.push({time:now,age:Math.max(0,age),peak:Math.max(0,age)})
   }else{
    const current=p.ages.at(-1)
    current.age=Math.max(0,Math.min(current.age,age))
+   current.peak=Math.max(current.peak,age)
   }
   if(now-p.computed>=155&&p.ages.length>=4){
    while(p.ages.length>4&&now-p.ages[0].time>1850)p.ages.shift()
-   const sorted=p.ages.map(x=>x.age).sort((a,b)=>a-b)
+   // For two-hop relays preserve the head of each batch: taking only
+   // its youngest packet hides a recurring wait of hundreds of milliseconds.
+   p.batched=!direct&&viaDesktop(name)
+   const sorted=p.ages.map(x=>p.batched?x.peak:x.age).sort((a,b)=>a-b)
    const high=Math.max(sorted[Math.floor((sorted.length-1)*.92)],Math.min(...p.ages.slice(-5).map(x=>x.age)))
    const spread=high-sorted[Math.floor((sorted.length-1)*.5)]
    p.need=Math.min(limit,high+Math.min(.075,(direct ? .020 : .039)+spread*.22))

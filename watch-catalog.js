@@ -103,7 +103,8 @@ async function captions(bv,part,get,preferred=''){
  for(const item of candidates.sort((a,b)=>rank(a)-rank(b)).slice(0,3)){
   const url=captionURL(item,d,cid)
   if(!url)continue
-  const resp=await fetch(url,{signal:AbortSignal.timeout(5500),redirect:'error'}).catch(()=>null)
+  // Shared with the Pages build. Both runtimes expose 3xx to the .ok check in manual mode.
+  const resp=await fetch(url,{signal:AbortSignal.timeout(5500),redirect:'manual'}).catch(()=>null)
   if(!resp?.ok||Number(resp.headers.get('content-length'))>4e6)continue
   const data=await resp.json().catch(()=>null)
   if(!Array.isArray(data?.body))continue

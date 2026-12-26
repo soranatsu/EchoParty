@@ -115,7 +115,10 @@ const voiceRelay=(()=>{
     d.decoder.close();decoders.delete(who)
    }
    let entry=decoders.get(name)
-   if(entry&&entry.frames.length>=16){
+   // Relay bursts exceeding 320 ms are normal on uneven routes. Give the
+   // decoder room for a bounded batch; the listener timeline rejects late
+   // frames individually. Never evict the first sixteen as a group on arrival.
+   if(entry&&entry.frames.length>=(uid&&mix?60:30)){
     decoders.delete(name)
     if(entry.decoder.state==='configured')entry.decoder.close()
     entry=null

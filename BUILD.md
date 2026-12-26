@@ -67,6 +67,10 @@ npm test
 node check-jitter.cjs
 node check-clock.cjs
 node check-relay-flow.cjs
+node check-voice-transport.cjs
+node check-voice-start.cjs
+node check-catalog-agent.cjs
+node check-personal.js
 node check-seek-preview.cjs
 node check-relay-voice.js
 node check-audience.js

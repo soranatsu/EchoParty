@@ -1,3 +1,4 @@
+const {forwardVoice}=require('./relay-flow')
 const express=require('express'),fs=require('fs'),crypto=require('crypto'),os=require('os'),app=express(),{DatabaseSync}=require('node:sqlite')
 process.chdir(__dirname)
 const dataDir=process.env.ECHO_DATA||'data',audioDir=require('node:path').join(dataDir,'media-v2')
@@ -279,7 +280,7 @@ io.on('connection',s=>{
   for(const who of a.people){
    if(who===name||Array.isArray(sent)&&sent.includes(who))continue
    const dst=members.get(a.code+who)?.s
-   if(dst?.data.opus)dst.volatile.emit('opus',name,uid,buf,pitch,at,Number.isFinite(ts)?ts:null,mix)
+   if(dst?.data.opus)forwardVoice(dst,'opus',name,uid,buf,pitch,at,Number.isFinite(ts)?ts:null,mix)
   }
  })
  s.on('syncPing',cb=>{if(a&&typeof cb==='function')cb(Date.now())})
@@ -483,7 +484,7 @@ io.on('connection',s=>{
  a.offset=seconds;a.start=Number.isFinite(stamp)&&stamp<=now&&stamp>now-1500?stamp:now
  s.to(a.code).volatile.emit('clock',id,seconds,revision,a.start)
  })
- s.on('voice',(id,b,p,at,sent,ts,mix)=>{if(a?.mode==='ktv'&&validMix(mix)&&Number.isFinite(p)&&p>=0&&p<120&&a.start&&a.queue[0]?.uid===id&&(a.queue[0].by===name||a.choir?.includes(name))&&Buffer.isBuffer(b)&&b.length>0&&b.length<=4096)for(let who of a.people)if(who!==name&&!(Array.isArray(sent)&&sent.includes(who)))members.get(a.code+who)?.s.volatile.emit('voice',id,b,Number(p)||0,Number.isFinite(at)?at:null,name,Number.isFinite(ts)?ts:null,mix)})
+ s.on('voice',(id,b,p,at,sent,ts,mix)=>{if(a?.mode==='ktv'&&validMix(mix)&&Number.isFinite(p)&&p>=0&&p<120&&a.start&&a.queue[0]?.uid===id&&(a.queue[0].by===name||a.choir?.includes(name))&&Buffer.isBuffer(b)&&b.length>0&&b.length<=4096)for(let who of a.people)if(who!==name&&!(Array.isArray(sent)&&sent.includes(who)))forwardVoice(members.get(a.code+who)?.s,'voice',id,b,Number(p)||0,Number.isFinite(at)?at:null,name,Number.isFinite(ts)?ts:null,mix)})
  s.on('chat',msg=>{if(a&&cut(msg))io.to(a.code).emit('chat',name,cut(msg,150))})
  s.on('disconnect',reason=>{if(!a||members.get(a.code+name)?.s!==s)return
  members.delete(a.code+name);let tag=a.code+':'+name

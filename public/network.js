@@ -4,6 +4,7 @@ const network=(()=>{
  function schedule(name,now,duration,stamp,direct,mix){
   const timing=a?.mode==='ktv'?audience.observe(name,mix,duration,direct):null
   let lane=lanes.get(name)
+  const gap=lane?now-lane.arrival:0
   if(!lane||now-lane.arrival>1.5||lane.direct!==direct){
    lane={arrival:now,duration,jitter:0,next:0}
    lanes.set(name,lane)
@@ -46,8 +47,12 @@ const network=(()=>{
    profile.error=profile.error==null?residual:profile.error*.86+residual*.14
    profile.held=lane.next-now
   }else{
-   if(lane.next>now+Math.max(.145,lane.target+.085))return skip()
-   if(lane.next<now+.002)lane.next=now+lane.target
+   // A singing peer still needs the other voices, but the performer's own
+   // backing and monitor must remain live. Absorb a finite relay burst on
+   // this remote lane only. After a gap, play its oldest block promptly.
+   const cap=direct?Math.max(.145,lane.target+.085):a.mode==='watch'?.235:.345
+   if(lane.next>now+cap)return skip()
+   if(lane.next<now+.002)lane.next=now+(!direct&&gap>.075?.009:lane.target)
   }
   const at=lane.next
   lane.next+=duration

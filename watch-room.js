@@ -1,3 +1,4 @@
+const {forwardVoice}=require('./relay-flow')
 // The server holds the shared clock. The selected local file stays in the host tab.
 const {metadata,validBv}=require('./watch-catalog')
 module.exports=function watchRoom({app,io,rooms,user,remote,members,key,cut,sync,position}){
@@ -168,7 +169,7 @@ module.exports=function watchRoom({app,io,rooms,user,remote,members,key,cut,sync
   s.on('screenVoice',(buf,sent,ts)=>{
    const a=current()
    if(!a?.choir.includes(name)||!Buffer.isBuffer(buf)||buf.length<4||buf.length>4096||buf.length%2)return
-   for(const who of a.people)if(who!==name&&!(Array.isArray(sent)&&sent.includes(who)))member(a,who)?.volatile.emit('screenVoice',name,buf,Number.isFinite(ts)?ts:null)
+   for(const who of a.people)if(who!==name&&!(Array.isArray(sent)&&sent.includes(who)))forwardVoice(member(a,who),'screenVoice',name,buf,Number.isFinite(ts)?ts:null)
   })
   s.on('disconnect',()=>{
    const a=current();if(!a)return
