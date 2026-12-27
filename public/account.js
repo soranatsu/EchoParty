@@ -199,7 +199,7 @@ function updateMenu(panel){
  function render(){
   if(!box.isConnected){updates.views.delete(render);return}
   const left=Math.max(0,Math.ceil((updates.until-Date.now())/1000))
-  status.textContent=updates.message||'EchoParty · v1.2.7'
+  status.textContent=updates.message||'EchoParty · v1.2.8'
   check.textContent=left?L('稍后重试','稍後重試','再試行','Retry')+' · '+left+' s':L('检查更新','檢查更新','更新を確認','Check updates')
   check.disabled=updates.busy||left>0
   track.hidden=!updates.transfer;track.value=updates.progress||0

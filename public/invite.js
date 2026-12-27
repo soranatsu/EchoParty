@@ -33,6 +33,23 @@ async function remoteCall(op){
 }
 function updateOnline(){
  let b=$('online');b.hidden=!hostMode||me!==(a.owner||a.people[0])
+ let join=$('publicJoin')
+ if(!join&&hostMode&&!externalGuest){
+  join=document.createElement('button')
+  join.id='publicJoin'
+  join.type='button'
+  join.onclick=()=>{
+   const bridge=top.echoMac||top.chrome?.webview
+   if(bridge)bridge.postMessage('echoparty-join')
+   else window.open('https://echoparty.pages.dev/join','_blank','noopener,noreferrer')
+  }
+  b.before(join)
+ }
+ if(join){
+  join.hidden=!hostMode||externalGuest
+  join.textContent=L('加入房间','加入房間','参加','Join')
+  join.title=L('输入朋友的六位房号','輸入朋友的六位房號','6 桁の番号で参加','Enter a six-digit room number')
+ }
  if(b.hidden)return
  if(checkedRoom!==a.code){
  checkedRoom=a.code

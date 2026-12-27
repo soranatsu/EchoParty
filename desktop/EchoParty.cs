@@ -36,7 +36,7 @@ static class Entry {
   CheckHD=Array.IndexOf(args,"--verify-hd")>=0;
   CheckVideo=CheckHD||Array.IndexOf(args,"--verify-mv")>=0;
   CheckBiliAnalysis=Array.IndexOf(args,"--verify-bili-analysis")>=0;
-  Check=CheckVideo||CheckBiliAnalysis||Array.IndexOf(args,"--verify")>=0;
+  Check=Array.IndexOf(args,"--verify-join")>=0||CheckVideo||CheckBiliAnalysis||Array.IndexOf(args,"--verify")>=0;
   SetProcessDPIAware();
   Application.EnableVisualStyles();
   Application.SetCompatibleTextRenderingDefault(false);
@@ -148,6 +148,40 @@ class PartyWindow:Form {
    throw new Exception("全屏还原失败 "+element+" "+beforeState+" "+bounds+" -> "+WindowState+" "+Bounds+" restore "+normal+" -> "+RestoreBounds);
  }
  readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
+ Form guest;
+ WebView2 guestPage;
+ async void OpenJoin(){
+  if(guest!=null&&!guest.IsDisposed){
+   if(guest.WindowState==FormWindowState.Minimized)guest.WindowState=FormWindowState.Normal;
+   guest.Activate();return;
+  }
+  var panel=guest=new Form{Text="EchoParty · 加入房间",Icon=Icon,BackColor=night,StartPosition=FormStartPosition.CenterParent,
+   Size=new Size(Math.Min(1180,Width),Math.Min(820,Height)),MinimumSize=new Size(500,450)};
+  if(Entry.Check){panel.ShowInTaskbar=false;panel.Opacity=0;}
+  var view=guestPage=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=night};
+  panel.Controls.Add(view);
+  panel.FormClosed+=(o,e)=>{if(guest==panel){guest=null;guestPage=null;}};
+  panel.Show(this);
+  try{
+   const string site="https://echoparty.pages.dev/";
+   var profile=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Entry.Base,Entry.Check?"JoinCheck":"JoinView"));
+   if(panel.IsDisposed)return;
+   await view.EnsureCoreWebView2Async(profile);
+   if(panel.IsDisposed)return;
+   var page=view.CoreWebView2;
+   page.Settings.IsStatusBarEnabled=false;
+   page.Settings.IsWebMessageEnabled=false;
+   page.Settings.AreHostObjectsAllowed=false;
+   page.NewWindowRequested+=(o,e)=>{e.Handled=true;};
+   page.NavigationStarting+=(o,e)=>{if(!e.Uri.StartsWith(site,StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
+   page.Navigate(site+"join");
+  }catch{
+   if(!panel.IsDisposed){
+    panel.Close();
+    if(!Entry.Check)MessageBox.Show(this,"无法打开加入窗口。请用浏览器访问 https://echoparty.pages.dev/join","EchoParty");
+   }
+  }
+ }
  public PartyWindow(){
   Text="EchoParty  ·  回声派对";BackColor=night;
   Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -343,6 +377,7 @@ class PartyWindow:Form {
    await core.AddScriptToExecuteOnDocumentCreatedAsync(bridge);
    core.WebMessageReceived+=(o,e)=>{
     if(!e.Source.StartsWith(home,StringComparison.OrdinalIgnoreCase))return;
+    if(e.WebMessageAsJson=="\"echoparty-join\""){OpenJoin();return;}
     if(e.WebMessageAsJson=="\"echoparty-bili-login\"")OpenBiliAccount(env);
     if(e.WebMessageAsJson=="\"echoparty-bili-manage\"")OpenBiliAccount(env,true);
    };
@@ -383,6 +418,17 @@ class PartyWindow:Form {
     for(int i=0;i<30&&blockedAutomaticPopups==0;i++)await Task.Delay(100);
     if(blockedAutomaticPopups==0)throw new Exception("自动弹窗未被拦截");
     line+=" automatic popups blocked";
+    if(Array.IndexOf(Environment.GetCommandLineArgs(),"--verify-join")>=0){
+     await core.ExecuteScriptAsync("document.getElementById('publicJoin').click()");
+     bool shown=false;
+     for(int k=0;k<150&&!shown;k++){
+      await Task.Delay(150);
+      var page=guestPage==null?null:guestPage.CoreWebView2;
+      if(page!=null)shown=await page.ExecuteScriptAsync("!!document.querySelector('input[maxlength=\"6\"]')")=="true";
+     }
+     if(!shown)throw new Exception("未打开六位号入口");
+     guest.Close();line+=" six-digit join OK";
+    }
     if(Entry.CheckBiliAnalysis){
      await core.ExecuteScriptAsync("$('quickAdd').click();$('q').value='BV1JHLUz4EUy';$('bsearch').click()");
      for(int i=0;i<160;i++){

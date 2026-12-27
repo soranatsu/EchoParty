@@ -4,7 +4,18 @@ const {spawn}=require('node:child_process')
 const test=process.argv.includes('--verify')
 if(test)app.setPath('userData',fs.mkdtempSync(path.join(app.getPath('temp'),'echo-verify-')))
 const key=crypto.randomBytes(32).toString('hex')
-let server,main,account,home,quitting=false
+let server,main,account,home,joinWindow,quitting=false
+function openJoin(){
+ if(joinWindow&&!joinWindow.isDestroyed()){joinWindow.restore();joinWindow.focus();return}
+ const site='https://echoparty.pages.dev'
+ const win=joinWindow=new BrowserWindow({parent:main,width:1140,height:780,minWidth:520,minHeight:480,backgroundColor:'#100c1d',
+  webPreferences:{partition:'join',sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}})
+ const c=win.webContents
+ c.setWindowOpenHandler(()=>({action:'deny'}))
+ for(const event of ['will-navigate','will-redirect'])c.on(event,(e,url)=>{if(!url.startsWith(site+'/'))e.preventDefault()})
+ win.on('closed',()=>{if(joinWindow===win)joinWindow=null})
+ win.loadURL(site+'/join').catch(()=>{if(!win.isDestroyed())dialog.showMessageBox(win,{message:'加入页面暂时无法连接，请检查网络后重试。'})})
+}
 app.setName('EchoParty')
 app.enableSandbox()
 if(!app.requestSingleInstanceLock())app.quit()
@@ -74,6 +85,7 @@ async function start(){
  })
  ipcMain.on('bili',(e,msg)=>{
   if(e.sender!==main?.webContents||!trusted(e.senderFrame?.url))return
+  if(msg==='echoparty-join'&&e.senderFrame===main.webContents.mainFrame)return openJoin()
   if(['echoparty-bili-login','echoparty-bili-manage'].includes(msg))signIn(msg.endsWith('manage'))
  })
  ses.registerPreloadScript({type:'frame',filePath:path.join(__dirname,'preload.cjs')})
