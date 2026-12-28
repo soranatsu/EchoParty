@@ -195,7 +195,8 @@ function state(v,resume=false){
   else readyMedia.get(uid)?.promise.then(start)
  }
  $('crowdTitle').textContent=L('在场朋友','在場朋友','メンバー','Guests')+'  '+a.people.length
- set('people',a.people.map((n,i)=>'<div class="person"><div class="avatar" style="filter:hue-rotate('+i*68+'deg)">'+esc(n[0])+'</div><div><b>'+esc(n)+'</b><small>'+[n===t?.by?sing:a.choir?.includes(n)?L('合唱','合唱','合唱','Duet'):'',!i?L('房主','房主','ホスト','Host'):'',n===me?L('我','我','自分','You'):''].filter(Boolean).join(' · ')+'</small></div></div>').join(''))
+ set('people',a.people.map((n,i)=>'<div class="person"><div class="avatar" style="filter:hue-rotate('+i*68+'deg)">'+esc(n[0])+'</div><div><b>'+esc(n)+'</b><small>'+[n===t?.by?sing:a.choir?.includes(n)?L('合唱','合唱','合唱','Duet'):'',!i&&a.privateLine?.owner!==false?L('房主','房主','ホスト','Host'):'',n===me?L('我','我','自分','You'):''].filter(Boolean).join(' · ')+'</small></div></div>').join(''))
+ if(a.privateLine)privatePeople(a.privateLine)
  icons()
 }
 function syncMusic(force=false){

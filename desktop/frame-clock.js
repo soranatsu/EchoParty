@@ -34,9 +34,19 @@
   document.body.append(lookup)
   deadline=setTimeout(()=>{lookup.remove();report('获取视频信息超时，请重试',null,true)},20000)
  }
- async function cache(track,kind,signal,progress){
+ const progressive=params.get('progressive')==='1'
+ function cache(track,kind,signal,progress){
+  return new Promise((resolve,reject)=>{
+   readCache(track,kind,signal,progress,resolve).catch(e=>{
+    reject(e)
+    if(!signal.aborted&&pair?.progress===progress)fallback()
+    progress.failed=true
+   })
+  })
+ }
+ async function readCache(track,kind,signal,progress,resolve){
   const urls=[track.baseUrl,...(track.backupUrl||[])].filter(cdn).slice(0,3)
-  const response=await fetch('/echo-cache',{signal,method:'POST',headers:{'Content-Type':'application/json','X-Echo-Video':'__VIDEO_KEY__'},body:JSON.stringify({bv,cid,kind,id:track.id,urls})})
+  const response=await fetch('/echo-cache',{signal,method:'POST',headers:{'Content-Type':'application/json','X-Echo-Video':'__VIDEO_KEY__'},body:JSON.stringify({bv,cid,kind,id:track.id,urls,bandwidth:track.bandwidth})})
   if(!response.ok)throw Error()
   const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
   let pending=''
@@ -48,10 +58,17 @@
    for(const line of lines){
     const data=JSON.parse(line)
     if(data.error)throw Error(data.error)
-    if(data.src)return {baseUrl:data.src}
+    if(data.src){
+     progress[kind]=1
+     if(pair?.progress===progress&&progress.audio===1&&progress.video===1)parent.postMessage({echo:'cache',bv,message:''},target)
+     resolve({baseUrl:data.src});return
+    }
+    if(progressive&&data.stream)resolve({baseUrl:data.stream})
     progress[kind]=data.loaded/data.size
     const percent=Math.floor((progress.video*.9+progress.audio*.1)*100)
-    const msg='正在缓存 '+progress.label+' · '+percent+'%'
+    progress[kind+'Rate']=data.speed
+    const rate=((progress.videoRate||0)+(progress.audioRate||0))*8/progress.bitrate
+    const msg=(pair?.progress===progress?'边播边存 ':'正在缓存 ')+progress.label+' · '+percent+'%'+(progressive&&Number.isFinite(rate)?' · 约 '+rate.toFixed(1)+'× 片源码率':'')
     if(!pair)report(msg,percent)
     else parent.postMessage({echo:'cache',bv,message:msg},target)
    }
@@ -85,6 +102,7 @@
  }
  function dispose(p){
   if(!p)return
+  p.controller?.abort()
   for(const el of [p.v,p.a]){el.pause();el.removeAttribute('src');el.load()}
   p.host.remove()
  }
@@ -99,7 +117,7 @@
  }
  function buffer(el,track,at){
   return new Promise((resolve,reject)=>{
-   const timeout=setTimeout(()=>finish(false),12000)
+   const timeout=setTimeout(()=>finish(false),progressive?120000:12000)
    function finish(ok){
     clearTimeout(timeout);el.oncanplay=el.onerror=el.onloadedmetadata=null
     if(ok)resolve();else reject(Error())
@@ -113,18 +131,20 @@
  }
  async function loadPair(code){
   const track=variants.find(v=>String(v.id)===code)||(code==='hd'?variants[0]:variants.find(v=>v.id<=(Number(code)||80))||variants.at(-1))
+  if(track&&pair?.track===track){if(downloader!==pair.controller){serial++;downloader?.abort();downloader=pair.controller}return}
   const token=++serial
-  downloader?.abort()
+  if(downloader!==pair?.controller)downloader?.abort()
   if(!track||pair?.track===track){if(pair)parent.postMessage({echo:'cache',bv,message:''},target);return}
   const controller=downloader=new AbortController()
   const host=document.createElement('div'),v=document.createElement('video'),a=document.createElement('audio')
-  const next={host,v,a,track}
+  const next={host,v,a,track,controller}
   const at=pair?.v.currentTime??document.querySelector('video')?.currentTime??Number(params.get('t')||0)
   try{
-   const progress={video:0,audio:0,label:Math.min(track.width,track.height)+'P'}
+   const progress=next.progress={video:0,audio:0,bitrate:Number(track.bandwidth)+Number(audioTrack.bandwidth),label:Math.min(track.width,track.height)+'P'}
    const [video,audio]=await Promise.all([cache(track,'video',controller.signal,progress),cache(audioTrack,'audio',controller.signal,progress)])
    if(token!==serial)return
    await Promise.all([buffer(v,video,at),buffer(a,audio,at)])
+   if(progress.failed)throw Error()
    if(token!==serial){dispose(next);return}
    const old=pair?.v||document.querySelector('video')
    const where=old?.readyState?old.currentTime:wanted?.seconds??at
@@ -162,7 +182,9 @@
   if(v.readyState<3||a.readyState<3&&!a.ended){
    a.pause();v.pause()
    if(!stalled)stalled=performance.now()
-   if(performance.now()-stalled>9000)fallback()
+   if(progressive&&!pair.progress.failed&&(pair.progress.video<1||pair.progress.audio<1)){
+    if(performance.now()-stalled>1200){parent.postMessage({echo:'cache',bv,message:'正在缓冲，数据就绪后继续播放'},target);stalled=performance.now()}
+   }else if(performance.now()-stalled>9000)fallback()
    return
   }
   stalled=0

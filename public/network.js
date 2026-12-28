@@ -135,9 +135,12 @@ const network=(()=>{
   const online=s.connected&&!!a&&(!recovery||recovery.state==='online')
   const solo=online&&typeof webRoom!=='undefined'&&!webRoom.number
   const m=online?measure():{}
+  if(online&&a.privateLine){
+   m.rtt=a.privateLine.rtt;m.jitter=a.privateLine.jitter;m.p90=null
+  }
   const {incoming,outgoing}=online?voiceSummary():{}
   const vocal=incoming??outgoing
-  const roomLabel=L('房间','房間','ルーム','Room'),voiceLabel=L('语音','語音','音声','Voice')
+  const roomLabel=a?.privateLine?'私服':L('房间','房間','ルーム','Room'),voiceLabel=L('语音','語音','音声','Voice')
   const link=online?(solo?L('单人','單人','ソロ','Solo'):roomLabel):
     !a&&s.connected?L('连接中','連接中','接続中','Connecting'):
     recovery?.state==='host'?L('等待房主','等候房主','ホスト待ち','Waiting for host'):
@@ -147,7 +150,7 @@ const network=(()=>{
   status.dataset.voice=ms(vocal)
   const label=online?status.dataset.rtt:recovery?.attempt?'×'+recovery.attempt:''
   const arrow=incoming!=null?'↓':outgoing!=null?'↑':''
-  const html='<b class="roomRtt">'+link+' <em>'+label+'</em></b><b class="voiceLag">'+voiceLabel+arrow+' <em>'+ms(vocal)+'</em></b>'
+  const html=online&&a.privateLine?'<b class="roomRtt">私服 <em>'+label+'</em></b><b class="voiceLag">语音 · 微信</b>':'<b class="roomRtt">'+link+' <em>'+label+'</em></b><b class="voiceLag">'+voiceLabel+arrow+' <em>'+ms(vocal)+'</em></b>'
   if(status.innerHTML!==html)status.innerHTML=html
   const detail=[title(),online&&!solo?L('房间往返','房間往返','往復','Room RTT')+' '+status.dataset.rtt:link,
    voiceLabel+arrow+' '+status.dataset.voice]
@@ -173,6 +176,10 @@ const network=(()=>{
    ['rtt',L('房间往返','房間往返','ルーム往復','Room RTT')],['voice',L('语音接收 ↓','語音接收 ↓','受信 ↓','Voice ↓')],['sent',L('语音发送 ↑','語音發送 ↑','送信 ↑','Voice ↑')],['p90',L('房间 P90','房間 P90','往復 P90','RTT P90')],['jitter',L('波动','波動','揺らぎ','Variation')],
    ['delta',L('播放偏差','播放偏差','再生ずれ','Drift')],['buffer',L('语音缓冲','語音緩衝','バッファ','Buffer')]]
   const render=(name,info,label)=>'<div class="linkUser"><div><strong>'+esc(name)+'</strong><small>'+esc(label)+'</small></div><dl>'+metrics.map(([k,key])=>'<div><dt>'+key+'</dt><dd>'+((k==='delta'&&info?.[k]>0)?'+':'')+ms(info?.[k])+'</dd></div>').join('')+'</dl></div>'
+  if(a.privateLine){
+   panel.innerHTML=render(me,m,'私服 · 指令往返')+'<small>私服仅同步播放控制，不传输麦克风声音。通话请用微信。</small>'
+   return
+  }
   const pcm=voiceRelay.enabled()?'Opus':'PCM'
   const directPath=name=>{
    const lane=lanes.get(name)

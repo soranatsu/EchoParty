@@ -197,4 +197,4 @@ async function start(cfg,{autoQuit=true,connect=link,parent=null,verify}={}){
   })
   return {url:origin+'/#'+secret,stop,reinstate:id=>published?.reinstate(id),revoke:id=>published?.revoke(id),connections:()=>count}
 }
-module.exports={start,allow,pack,unpack}
+module.exports={start,allow,pack,unpack,cachedBudget}

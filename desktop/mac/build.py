@@ -45,6 +45,7 @@ svc=res/'service'
 for file in 'package.json server.js launch.js bili-audio.js remote.js relay-host.js relay-flow.js lan.js watch-catalog.js watch-room.js desktop/updates.js desktop/band.js desktop/video-cache.js desktop/startup.js desktop/separate.js'.split():
     shutil.copyfile(file,svc/file)
 shutil.copytree('public',svc/'public')
+shutil.copytree('desktop/sync',svc/'desktop/sync')
 skip={'@tensorflow','@esbuild','esbuild','@webgpu','@tensorflow-models','@spotify','typescript','playwright-core','.bin','@types'}
 shutil.copytree('node_modules',svc/'node_modules',ignore=lambda folder,files:skip.intersection(files) if Path(folder)==Path('node_modules') else set())
 shutil.copytree('node_modules/@spotify/basic-pitch/model',svc/'node_modules/@spotify/basic-pitch/model')

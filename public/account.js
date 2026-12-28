@@ -315,49 +315,161 @@ async function hostCommand(action,extra={}){
  if(!r.ok)throw r.status
  return r.json()
 }
+function hostMessage(e){
+ return ({400:'请填写完整地址和 64 位个人密钥。',403:'请确认登录及私服权限。',404:'未找到该用户名。',409:'请先暂停播放，关闭公网或局域网邀请，确保当前房间只有自己。',410:'设备授权已到期。',429:'操作频繁，请稍后再试。',502:'验证失败，请核对服务器、证书和个人密钥。'})[e]||'无法连接，检查本机凭据或稍后重试。'
+}
 function ownerPanel(panel){
- if(externalGuest||!top.chrome?.webview||!me||me.includes('·'))return
- const section=document.createElement('section');section.className='biliSession'
+ if(externalGuest||!(top.chrome?.webview||top.echoMac))return
+ const section=document.createElement('section');section.className='biliSession';section.id='privatePanel'
  panel.prepend(section)
+ if(!me||me.includes('·')){section.textContent='当前使用公网。登录本机账号后，可以配置自己的私服。';return}
+ const line=a?.privateLine
+ section.innerHTML='<strong></strong><small style="white-space:normal;line-height:1.6"></small><div class="row" style="flex-wrap:wrap"></div>'
+ const hint=section.querySelector('small'),row=section.querySelector('.row')
+ section.querySelector('strong').textContent=me+' · 本机账号 · '+(line?'私服'+(line.owner?'房主':'成员'):'公网')
+ hint.textContent=line?'仅同步点播信息和播放控制。音视频在各自设备处理，语音请用微信。':'私服使用独立授权，普通房间仍走公网。'
+ function action(id,text,fn,primary=false){
+  const b=document.createElement('button');b.id=id;b.textContent=text
+  if(primary)b.className='primary'
+  b.onclick=async()=>{
+   b.disabled=true
+   try{await fn()}catch(e){hint.textContent=hostMessage(e)}finally{b.disabled=false}
+  }
+  row.append(b)
+ }
+ if(line)action('privateDetails','私服详情',privateDetails,true)
+ else action('configureRoom','配置私服',configurePrivate)
+ if(!top.chrome?.webview)return
  hostCommand('status').then(({admin,allowed})=>{
   if(!allowed||!section.isConnected)return
-  section.innerHTML='<div class="row"><button id="hostOpen" class="primary">进入私服</button>'+(admin?'<button id="hostManage">授权管理</button>':'')+'</div><small>当前默认使用公网。私房同步播放操作，通话请使用微信。</small>'
-  if(admin)$('hostManage').onclick=manageHosts
-  $('hostOpen').onclick=()=>enterPrivate(section)
- }).catch(()=>section.remove())
+  section.querySelector('strong').append(' · '+(admin?'主管理员':'已授权'))
+  if(!line)action('hostOpen','进入私服',()=>startPrivate('open'),true)
+  if(admin)action('hostManage','授权管理',manageHosts)
+ }).catch(()=>{})
 }
-function hostMessage(e){
- return ({400:'请检查输入。',403:'无权执行，请重新登录或联系管理员。',404:'未找到该用户名。',409:'房间正在使用，或申请已变化，请刷新。',410:'设备授权已到期。',429:'操作较多，请稍后再试。'})[e]||'连接失败，请稍后重试。'
+async function startPrivate(action,number){
+ if(!a||!s.connected)throw 503
+ await hostCommand(action,{code:a.code,number})
+ dialog.close()
 }
-async function enterPrivate(section){
- const d=document
- if(d.getElementById('privateHall'))return
- const btn=section.querySelector('#hostOpen')
- btn.disabled=true
- try{
-  if(typeof playing!=='undefined'&&playing){section.querySelector('small').textContent='请先暂停大厅播放，再进入私服。';return}
-  const {url}=await hostCommand('open')
-  if(!/^http:\/\/127\.0\.0\.1:\d+\/#[a-f0-9]{64}$/.test(url))throw 403
-  if(!section.isConnected||!dialog.open){await hostCommand('stop');return}
-  const frame=d.createElement('iframe')
-  frame.title='私人同步房间';frame.id='privateHall'
-  frame.style.cssText='border:0;position:fixed;inset:0;width:100%;height:100%;z-index:2147483000;background:#100f19'
-  frame.allow='autoplay; fullscreen; clipboard-write'
-  frame.src=url
-  const original=d.body.style.overflow
-  const admin=!!section.querySelector('#hostManage')
-  if(admin)frame.onload=()=>frame.contentWindow.postMessage('manage-available',new URL(url).origin)
-  const back=async e=>{
-   if(admin&&e.origin===new URL(url).origin&&e.source===frame.contentWindow&&e.data==='manage-private'){manageHosts();return}
-   if(e.origin!==new URL(url).origin||e.source!==frame.contentWindow||e.data!=='close-private')return
-   window.removeEventListener('message',back)
-   frame.remove();d.body.style.overflow=original
-   await hostCommand('stop').catch(()=>{})
-  }
-  window.addEventListener('message',back)
-  dialog.close();d.body.style.overflow='hidden';d.body.append(frame)
- }catch(e){section.querySelector('small').textContent=hostMessage(e)}finally{btn.disabled=false}
+async function configurePrivate(){
+ modal('配置私服','<section id="serverSetup" style="display:grid;gap:12px"><small style="white-space:normal;line-height:1.6">自建服使用同一个服务器地址，每人使用自己的密钥。只在本机账号下保存，请勿把房主密钥发给朋友。</small><label>服务器地址<input id="serverURL" autocomplete="off" placeholder="wss://your-domain.example/party" style="width:100%"></label><label>个人密钥<input type="password" id="serverKey" maxlength="64" autocomplete="off" placeholder="由服务器管理员单独签发" style="width:100%"></label><div class="row"><button id="checkServer" class="primary">验证并保存</button><button id="forgetServer" hidden>移除配置</button></div><small id="serverHint" role="status" style="white-space:normal"></small><section id="availableServer" hidden><div class="row"><button class="primary" id="startCustom" hidden>开启私房</button><input id="privateCode" maxlength="6" inputmode="numeric" autocomplete="off" style="min-width:90px;width:8em" placeholder="六位房间号"><button id="joinCustom">加入私房</button></div></section><button id="serverBack">返回账号</button></section>')
+ const root=$('serverSetup'),hint=$('serverHint'),url=$('serverURL'),key=$('serverKey'),num=$('privateCode'),check=$('checkServer')
+ $('serverBack').onclick=account
+ const busy=async f=>{
+  const buttons=[...root.querySelectorAll('button:not(#serverBack)')]
+  buttons.forEach(b=>b.disabled=true)
+  try{await f()}catch(e){hint.textContent=hostMessage(e)}finally{buttons.forEach(b=>b.disabled=false)}
+ }
+ function render(p){
+  if(!root.isConnected)return
+  url.value=p.url||'';key.value=''
+  $('availableServer').hidden=$('forgetServer').hidden=!p.role
+  $('startCustom').hidden=p.role!=='host'
+  hint.textContent=p.role?'已保存 · '+(p.role==='host'?'房主，可开房或加入':'成员，可用六位号加入'):'支持 HTTPS 或 WSS 地址。本机测试可使用 ws://127.0.0.1:3789/party。'
+ }
+ url.oninput=key.oninput=()=>{$('availableServer').hidden=true;hint.textContent='修改后请重新验证。'}
+ check.onclick=()=>busy(async()=>{
+  const endpoint=url.value.trim(),token=key.value.trim()
+  key.value='';hint.textContent='正在验证…'
+  await hostCommand('configure',{url:endpoint,token})
+  render(await hostCommand('profile'))
+ })
+ $('forgetServer').onclick=()=>busy(async()=>{if(confirm('仅移除本机此账号的连接配置？')){await hostCommand('forget');render({})}})
+ $('startCustom').onclick=()=>busy(()=>startPrivate('connect'))
+ $('joinCustom').onclick=()=>busy(()=>/^[0-9]{6}$/.test(num.value)?startPrivate('connect',num.value):hint.textContent='请填写六位房号。')
+ num.oninput=()=>{num.value=num.value.replace(/\D/g,'').slice(0,6);if(num.value.length===6)$('joinCustom').click()}
+ await busy(async()=>render(await hostCommand('profile')))
 }
+function privateDetails(){
+ const v=a?.privateLine;if(!v)return account()
+ modal('私服连接','<section style="display:grid;gap:14px"><strong id="lineState"></strong><small style="white-space:normal;line-height:1.65">使用和公网相同的点歌、选片与音频处理。仅同步控制与曲目标识，本地文件需各自准备，语音请用微信。</small><div class="row"><button class="primary" id="copyPrivate">复制房号</button><button id="toggleShare">房号管理</button></div><small id="lineStats" style="white-space:normal"></small><button id="exitPrivate"></button></section>')
+ $('copyPrivate').onclick=()=>copyInvite(a.privateLine.number)
+ $('toggleShare').onclick=()=>hostCommand('sharing',{code:a.code,on:!a.privateLine.number}).catch(e=>toast(hostMessage(e)))
+ $('exitPrivate').textContent=v.owner?'结束私房并返回公网':'离开私房并返回公网'
+ $('exitPrivate').onclick=async()=>{try{await hostCommand('exitLine',{code:a.code});dialog.close()}catch(e){toast(hostMessage(e))}}
+ paintPrivate(v)
+}
+function privatePeople(v){
+ const list=$('people')||$('list')
+ if(!list||!a)return
+ const n=v?.count||a.people.length
+ if($('crowdTitle'))$('crowdTitle').textContent=L('在场朋友','在場朋友','メンバー','Guests')+'  '+n
+ if($('count'))$('count').textContent=n
+ list.querySelector('[data-line-members]')?.remove()
+ if(v&&n>1){
+  const row=document.createElement('div');row.dataset.lineMembers='';row.className='person'
+  row.style.cssText='font-size:14px;color:#8aead9;white-space:nowrap;display:flex;align-items:center;gap:8px'
+  row.textContent=v.owner?'私服成员 · '+(n-1)+' 人':'房主在线'+(n>2?' · 其他成员 '+(n-2)+' 人':'')
+  list.append(row)
+ }
+}
+function paintPrivate(v){
+ const btn=$('account'),inviteBtn=$('invite')
+ if(!btn||!a||externalGuest||!hostMode)return
+ privatePeople(v)
+ if(!v){
+  if(!btn.dataset.private)return
+  btn.style.removeProperty('max-width')
+  if($('message'))$('message').placeholder='说点什么吧…'
+  delete btn.dataset.private;btn.setAttribute('aria-label',me)
+  btn.innerHTML=label('circle-user-round',esc(me));btn.title=me
+  inviteBtn.innerHTML=label('user-round-plus','局域网邀请')
+  inviteBtn.onclick=$('ktv')?()=>inviteLocal():()=>showInvite()
+  $('privateNote')?.remove();showNumber(a.number)
+  if($('lineState')||$('privatePanel'))dialog.close()
+  checkedRoom='';updateOnline();icons();return
+ }
+ btn.dataset.private='1'
+ const phase= v.phase==='online'?'私服':v.phase==='retry'?'私服重连中':'私服连接中'
+ const role=v.owner?'房主':'成员',title=me+' · '+phase+role
+ if(btn.title!==title){
+  btn.title=title;btn.setAttribute('aria-label',title)
+  btn.style.setProperty('max-width','min(300px,38vw)','important')
+  btn.innerHTML=icon('circle-user-round')+'<span style="max-width:9em;min-width:0;overflow:hidden;text-overflow:ellipsis">'+esc(me)+'</span><strong style="flex:none;font-size:13px;color:#86f2de;white-space:nowrap">'+phase+role+'</strong>'
+  icons()
+ }
+ if($('message'))$('message').placeholder='私服不转发聊天，仅本机显示'
+ $('online').hidden=true;if($('publicJoin'))$('publicJoin').hidden=true
+ inviteBtn.textContent='私服详情';inviteBtn.onclick=privateDetails
+ let pill=$('privateNote')
+ if(!pill){
+  pill=document.createElement('button');pill.id='privateNote'
+  pill.style.cssText='background:rgba(92,226,200,.09);color:#86f2de;font-size:13px;border-radius:24px;white-space:nowrap;padding:8px 12px;line-height:1.25'
+  inviteBtn.before(pill);pill.onclick=privateDetails
+ }
+ pill.title='私服仅同步控制，语音请用微信。点击查看线路和房号。'
+ pill.textContent=v.match?'请匹配本地文件':v.phase!=='online'?phase:'私服 · 仅同步控制'
+ showNumber(v.number||'')
+ if(!$('lineState'))return
+ $('lineState').textContent=phase+' · '+role+' · '+(v.number?'#'+v.number:v.sharing==='waiting'?'正在生成房号':'未共享房号')
+ $('copyPrivate').disabled=!v.number
+ $('toggleShare').hidden=v.kind!=='managed'
+ $('toggleShare').disabled=v.sharing==='waiting'
+ $('toggleShare').textContent=v.number?'关闭房号并断开访客':'重新生成房号'
+ $('lineStats').textContent=(v.kind==='managed'?'账号授权线路':'自建服务器')+' · '+v.count+' / 8 人 · 指令往返 '+(v.rtt??'—')+' ms'+(v.jitter!=null?' · 波动 '+v.jitter+' ms':'')+(v.budget?.length?' · 月预算 3 GB，上次查询已用 '+(v.budget[2]/1e6).toFixed(2)+' MB':'')
+}
+function bindPrivate(){
+ if(!hostMode||externalGuest)return
+ s.on('privateLine',(v,why)=>{
+  if(!a)return
+  a.privateLine=v
+  paintPrivate(v)
+  if(why&&hall.active())toast(why==='denied'?'房间或授权无效，已返回公网':'私服连接已结束，已返回公网')
+ })
+ s.on('privatePick',v=>{
+  if(!hall.active()||!a?.privateLine?.owner||v.mode!==a.mode)return
+  const x={title:v.title,artist:'',duration:v.length/1000,part:v.part}
+  if(v.kind==='bv')x.bv=v.ref
+  else if(v.kind==='net')x.id=v.ref
+  else if(v.kind==='demo'&&v.mode==='ktv')return demo()
+  else return
+  if(v.mode==='watch')return s.emit('screenAdd',{...x,kind:'bili'},()=>{})
+  if(x.bv)return matchBili(x)
+  enqueue(x.title,(fb,signal)=>prepareSong(x,{ai:true,keep:false},fb,signal))
+ })
+}
+
 function manageHosts(){
  modal('授权管理','<section id="grants"><style>#grants{display:grid;gap:12px}#grants .tools,#grants .member{display:flex;align-items:center;gap:8px;flex-wrap:wrap}#grants .member{padding:12px 0;border-top:1px solid #39354b}#grants .member>div,#grants input{flex:1;min-width:110px}#grants strong,#grants small{white-space:normal;overflow-wrap:anywhere;display:block}#grants small{font-size:13px;color:#bcb7d1;line-height:1.55;margin-top:4px}#grants button{font-size:14px;padding:9px 12px}#grants button[aria-pressed=true]{color:#81f4dd;background:#194043}#grants .on{color:#84f2df}#rightsList{max-height:43vh;overflow:auto}</style><div class="tools"><button id="webUsers">网页账号</button><button id="pcUsers">本机账号</button><button id="reloadUsers">刷新</button></div><form class="tools" id="findUser"><input id="who" placeholder="输入完整用户名" autocomplete="off" maxlength="48"><button type="submit">查询</button></form><small id="info" role="status"></small><div id="rightsList"></div><button hidden id="moreUsers">下一页</button><button id="toAccount">返回账号</button></section>')
  const root=$('grants'),list=$('rightsList'),status=$('info'),more=$('moreUsers')
@@ -411,7 +523,7 @@ function manageHosts(){
  }
  $('findUser').onsubmit=e=>{e.preventDefault();if(!working)load(null,$('who').value.trim())}
  more.onclick=()=>{if(!working)load(cursor)}
- if(document.getElementById('privateHall')){
+ if(a?.privateLine){
   $('toAccount').textContent='返回私房'
   $('toAccount').onclick=()=>dialog.close()
  }else $('toAccount').onclick=account

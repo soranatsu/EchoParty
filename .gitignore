@@ -16,3 +16,7 @@ website/site/theatre.html
 website/site/web-capture.js
 website/site/guest-ktv.txt
 website/site/guest-watch.txt
+
+keys/
+*.role
+*.revoked

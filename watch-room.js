@@ -47,7 +47,7 @@ module.exports=function watchRoom({app,io,rooms,user,remote,members,key,cut,sync
    if(!data||typeof data!=='object')return null
    const film={uid:key(),by:name,title:cut(data.title,160),duration:Number.isFinite(data.duration)?Math.min(86400,Math.max(0,data.duration)):0}
    if(data.kind==='file'&&Number.isSafeInteger(data.size)&&data.size>0&&film.duration&&['video/mp4','video/webm','video/ogg','video/quicktime','video/x-matroska'].includes(data.type)){
-    return {...film,type:data.type,size:data.size}
+    return {...film,type:data.type,size:data.size,fingerprint:typeof data.fingerprint==='string'&&/^[a-f0-9]{64}$/.test(data.fingerprint)?data.fingerprint:undefined}
    }
    if(data.kind==='bili'&&validBv(data.bv))return {...film,...metadata(data),bv:data.bv,part:Math.max(1,Math.min(9999,Math.trunc(Number(data.part)||1)))}
    return null
@@ -63,6 +63,7 @@ module.exports=function watchRoom({app,io,rooms,user,remote,members,key,cut,sync
    if(!a||a.owner!==name||!data)return cb(false)
    const film=newFilm(data)
    if(!film&&data.kind!=='clear')return cb(false)
+   if(film?.bv&&a.privateLine&&!a.privateLine.owner){app.locals.privateRooms.pick(a,film);return cb(true)}
    if(!film)a.upNext=[]
    if(film?.bv)a.upNext=a.upNext.filter(x=>x.bv!==film.bv||x.part!==film.part)
    cb(film?.uid||true)
@@ -99,6 +100,7 @@ module.exports=function watchRoom({app,io,rooms,user,remote,members,key,cut,sync
    if(!a||a.locked&&a.owner!==name)return cb('locked')
    const film=newFilm(data)
    if(!film?.bv)return cb('invalid')
+   if(a.privateLine&&!a.privateLine.owner){app.locals.privateRooms.pick(a,film);return cb('queued')}
    if([a.film,...a.upNext].some(x=>x?.bv===film.bv&&x.part===film.part))return cb('duplicate')
    if(a.upNext.length>=29)return cb('full')
    if(!a.film){load(a,film,false);return cb('ready')}
@@ -127,11 +129,12 @@ module.exports=function watchRoom({app,io,rooms,user,remote,members,key,cut,sync
   })
   s.on('screenLock',value=>{
    const a=current();if(!a||a.owner!==name)return
-   a.locked=!!value;sync(a)
+   if(a.privateLine?.owner===false)return
+  a.locked=!!value;sync(a)
   })
   s.on('screenControl',(uid,op,seconds)=>{
    const a=current(),film=a?.film
-   if(!film||uid!==film.uid||!a.available||(a.locked&&a.owner!==name))return
+   if(!film||uid!==film.uid||!a.available||(a.locked&&(a.owner!==name||a.privateLine?.owner===false)))return
    if(op==='play'&&!a.start){
     if(film.duration&&a.offset>=film.duration-.08)a.offset=0
     a.start=Date.now()

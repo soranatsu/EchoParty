@@ -1,4 +1,4 @@
-const {app,BrowserWindow,ipcMain,session,dialog,shell,Menu}=require('electron')
+const {safeStorage,app,BrowserWindow,ipcMain,session,dialog,shell,Menu}=require('electron')
 const path=require('node:path'),crypto=require('node:crypto'),fs=require('node:fs')
 const {spawn}=require('node:child_process')
 const test=process.argv.includes('--verify')
@@ -62,8 +62,18 @@ function signIn(manage){
 async function start(){
  const resources=process.resourcesPath
  const dir=path.join(resources,'service')
+ const guard=crypto.randomBytes(32).toString('hex')
  const env={...process.env,ECHO_DATA:path.join(app.getPath('userData'),'data'),ECHO_VIDEO_KEY:key,PORT:'3786',TLS_PORT:'3787'}
  for(const name of ['NODE_OPTIONS','NODE_PATH','ELECTRON_RUN_AS_NODE','TESTING','LIVE_CHECK'])delete env[name]
+ env.ECHO_HOST_GUARD=guard
+ delete env.ECHO_VAULT
+ if(!test&&safeStorage.isEncryptionAvailable()){
+  try{
+   const store=path.join(app.getPath('userData'),'server-vault')
+   if(!fs.existsSync(store))fs.writeFileSync(store,safeStorage.encryptString(crypto.randomBytes(32).toString('hex')),{flag:'wx',mode:0o600})
+   env.ECHO_VAULT=safeStorage.decryptString(fs.readFileSync(store))
+  }catch{}
+ }
  server=spawn(path.join(resources,'node'),['launch.js','--desktop'],{cwd:dir,env,stdio:['pipe','pipe','inherit']})
  server.stdin.on('error',()=>{})
  const port=await new Promise((resolve,reject)=>{
@@ -92,6 +102,10 @@ async function start(){
  ses.registerPreloadScript({type:'frame',filePath:path.join(__dirname,'preload.cjs')})
  main=new BrowserWindow({width:1380,height:862,minWidth:710,minHeight:510,backgroundColor:'#100c1d',show:!test,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,autoplayPolicy:'no-user-gesture-required'}})
  const wc=main.webContents
+ ses.webRequest.onBeforeSendHeaders((d,cb)=>{
+  if(d.webContentsId===wc.id&&d.url===home+'/host-access'&&d.method==='POST'&&(d.requestHeaders.Origin||d.requestHeaders.origin)===home)d.requestHeaders['X-Echo-Host']=guard
+  cb({requestHeaders:d.requestHeaders})
+ })
  wc.on('will-navigate',(e,url)=>{if(!trusted(url))e.preventDefault()})
  wc.setWindowOpenHandler(({url})=>{
   if(/^https:\/\/(?:github\.com\/soranatsu\/EchoParty\/|(?:[\w-]+\.)*(?:bilibili\.com|music\.163\.com)\/)/i.test(url))shell.openExternal(url)

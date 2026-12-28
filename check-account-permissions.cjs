@@ -1,7 +1,7 @@
 'use strict'
 const fs=require('fs'),c=require('crypto'),assert=require('node:assert/strict')
 const {verifier}=require('./desktop/sync/access.cjs')
-const src=fs.readFileSync('website/identity.js','utf8').replace(/^import.*\n/,'').replace('export default','const worker=').replace('export class','class')
+const src=fs.readFileSync('website/identity.js','utf8').replace(/^import.*\r?\n/,'').replace('export default','const worker=').replace('export class','class')
 const {worker,Account}=new Function('crypto','DurableObject',src+'\nreturn {worker,Account}')({randomUUID:c.randomUUID,getRandomValues:c.getRandomValues.bind(c),subtle:{importKey:c.subtle.importKey.bind(c.subtle),digest:c.subtle.digest.bind(c.subtle),deriveBits:c.subtle.deriveBits.bind(c.subtle),sign:c.subtle.sign.bind(c.subtle),timingSafeEqual:c.timingSafeEqual}},class{constructor(ctx){this.ctx=ctx}})
 const users=new Map,rand=()=>c.randomBytes(32).toString('hex'),secret=rand()
 const env={MANAGER_DIGEST:c.createHash('sha256').update(secret).digest('hex'),LIMIT:{limit:()=>({success:true})},USERS:{idFromName:x=>x,get:k=>{

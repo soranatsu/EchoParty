@@ -1,5 +1,6 @@
 let shareProvider='',entryInfo={}
 function showNumber(n){
+ if(a?.privateLine)n=a.privateLine.number
  const badge=$('code')
  badge.textContent=n?'#'+n:''
  badge.hidden=!n
@@ -16,6 +17,7 @@ function refreshEntry(data){
  if(data.number&&a)showNumber(data.number)
 }
 function bindNumber(){
+ if(typeof bindPrivate==='function')bindPrivate()
  s.on('roomNumber',value=>{
   if(!a||!hall.active())return
   a.number=value;showNumber(value)
@@ -32,6 +34,7 @@ async function remoteCall(op){
  return r.json()
 }
 function updateOnline(){
+ if(a?.privateLine&&typeof paintPrivate==='function')return paintPrivate(a.privateLine)
  let b=$('online');b.hidden=!hostMode||me!==(a.owner||a.people[0])
  let join=$('publicJoin')
  if(!join&&hostMode&&!externalGuest){

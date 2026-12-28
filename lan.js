@@ -33,7 +33,7 @@ module.exports=({app,io,rooms,user,local})=>{
  }
  app.post('/lan/:op',require('express').json(),async(q,r)=>{
   const code=q.body?.code,a=rooms.get(code),name=user(q)
-  if(!cert||!local(q)||q.headers.origin!=='http://'+q.headers.host||q.headers['x-echo']!=='host'||!name||!a||(a.owner||a.people[0])!==name)return r.sendStatus(403)
+  if(a?.privateLine||!cert||!local(q)||q.headers.origin!=='http://'+q.headers.host||q.headers['x-echo']!=='host'||!name||!a||(a.owner||a.people[0])!==name)return r.sendStatus(403)
   if(pending||active&&active.code!==code)return r.sendStatus(409)
   const list=adapters()
   if(active&&!list.some(n=>n.ip===active.ip))close()
@@ -71,5 +71,5 @@ module.exports=({app,io,rooms,user,local})=>{
   r.json({online,adapters:list.map(({name,ip})=>({name,ip})),url:active?active.url+'/enter/'+active.secret:null})
  })
  setInterval(()=>{if(active&&(!rooms.get(active.code)?.people.includes(active.name)||!adapters().some(n=>n.ip===active.ip)))close()},3000).unref()
- return {from,match:q=>from(q)===active&&active,certificate:value=>cert=value}
+ return {sharing:code=>pending||active?.code===code,from,match:q=>from(q)===active&&active,certificate:value=>cert=value}
 }

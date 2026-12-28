@@ -46,7 +46,7 @@ module.exports=function remote(app,io,rooms,user,port,sessions,entrance){
  })
  app.post('/remote/:op',require('express').json(),async(q,r)=>{
  let code=q.body?.code,a=rooms.get(code),name=user(q)
- if(!local(q)||q.headers.origin!=='http://'+q.headers.host||!name||!a||(a.owner||a.people[0])!==name||q.headers['x-echo']!=='host')return r.sendStatus(403)
+ if(a?.privateLine||!local(q)||q.headers.origin!=='http://'+q.headers.host||!name||!a||(a.owner||a.people[0])!==name||q.headers['x-echo']!=='host')return r.sendStatus(403)
  if(active&&active.code!==code)return r.sendStatus(409)
  if(q.params.op==='open'&&active?.pending&&!active.url)await active.pending.catch(()=>{})
  if(q.params.op==='stop'){close();return r.json({})}
@@ -130,7 +130,7 @@ module.exports=function remote(app,io,rooms,user,port,sessions,entrance){
  setInterval(()=>{if(active&&!rooms.get(active.code)?.people.includes(active.name))close()},3000).unref()
  process.on('exit',()=>{active?.stopRelay?.();active?.child?.kill()})
  process.once('SIGINT',()=>{close();process.exit()})
- return {install,permitted,external,local,lan:q=>!!lan.from(q),room:q=>connection(q)?.code,certificate:lan.certificate}
+ return {sharing:code=>active?.code===code||lan.sharing(code),install,permitted,external,local,lan:q=>!!lan.from(q),room:q=>connection(q)?.code,certificate:lan.certificate}
 }
 
 // Pages and the desktop share only the immutable interface. A relay without the

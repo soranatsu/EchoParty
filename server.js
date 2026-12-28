@@ -51,6 +51,9 @@ app.use('/model',express.static('node_modules/@spotify/basic-pitch/model'))
 app.get('/stretch.js',(q,r)=>r.sendFile(__dirname+'/node_modules/signalsmith-stretch/SignalsmithStretch.js'))
 app.get('/icons.js',(q,r)=>r.sendFile(__dirname+'/node_modules/lucide/dist/umd/lucide.min.js'))
 const limit=require('express-rate-limit').rateLimit
+const members=new Map
+const privateRooms=app.locals.privateRooms=process.env.ECHO_HOST_GUARD?
+ require('./desktop/sync/line.cjs').install({app,db,user,remote,rooms,tracks,io,sync,members,guard:process.env.ECHO_HOST_GUARD}):null
 const hostRights=process.platform==='win32'&&process.env.ECHO_HOST_GUARD?
  require('./desktop/sync/access.cjs').install({app,user,db,remote,guard:process.env.ECHO_HOST_GUARD}):null
 delete process.env.ECHO_HOST_GUARD
@@ -212,7 +215,7 @@ const hasSeparator=require('./desktop/separate')({app,io,rooms,tracks,user,remot
 app.use((e,q,r,n)=>r.sendStatus(400))
 
 const position=a=>a.offset+(a.start?(Date.now()-a.start)/1000:0)
-const members=new Map
+
 // Retain complete song data only in the room. Sync lightweight grey rows.
 const sung=new WeakMap()
 const usesMedia=(song,id)=>song.file===id||song.mv===id||song.back===id
@@ -232,6 +235,7 @@ function updateVoiceCodec(a){
 }
 const parked=new WeakMap()
 function sync(a){
+ privateRooms?.changed(a)
  if(a.autoStart&&!a.queue.length)a.autoStart=false
  const remotePeople=a.people.filter(n=>members.get(a.code+n)?.remote)
  a.frame=(a.frame||0)+1
@@ -244,6 +248,7 @@ function sync(a){
 // A seek, mic change or pause must not wait for a retransmission of the entire
 // lyric and melody library. Socket.IO preserves order relative to full snapshots.
 function transport(a){
+ privateRooms?.changed(a)
  const t=a.queue[0]
  const patch={uid:t.uid,start:a.start,offset:a.offset,now:Date.now(),revision:t.revision||0,autoStart:!!a.autoStart,choir:a.choir,mics:a.mics||[],mixEpoch:a.mixEpoch||0,cue:a.cue||0}
  if(a.people.some(n=>{const peer=members.get(a.code+n)?.s;return peer&&peer.handshake.auth?.transportPatches!==1}))return sync(a)
@@ -296,6 +301,7 @@ io.on('connection',s=>{
  if(remote.external(s.request)&&code!==remote.room(s.request))return cb(false)
  if(code&&typeof code!=='string')return cb(false)
  if(!code){code=key().slice(0,16);rooms.set(code,{code,mode,owner:name,locked:false,available:true,revision:0,film:null,upNext:[],choir:[],hasSeparator:hasSeparator&&remote.local(s.request),people:[],queue:[],start:0,offset:0})}
+ if(rooms.get(code)?.privateLine&&(!remote.local(s.request)||name!==rooms.get(code).owner))return cb(false)
  let room=rooms.get(code),tag=code+':'+name
 
  // The same authenticated session and a per-tab nonce can replace a half-open socket.
@@ -314,7 +320,7 @@ io.on('connection',s=>{
  // Keep the room, transport and both queues. A switch is a pause boundary.
  s.on('switchMode',(mode,ack)=>{
   const reply=ok=>{if(typeof ack==='function')ack(ok)}
-  if(!a||name!==a.owner||!['ktv','watch'].includes(mode)||members.get(a.code+name)?.s!==s)return reply(false)
+  if(!a||a.privateLine?.owner===false||name!==a.owner||!['ktv','watch'].includes(mode)||members.get(a.code+name)?.s!==s)return reply(false)
   if(a.mode===mode)return reply(true)
   const resume=parked.get(a)||{}
   resume[a.mode]={id:(a.mode==='watch'?a.film:a.queue[0])?.uid,at:position(a)}
@@ -391,6 +397,11 @@ io.on('connection',s=>{
  t.suppliedGuide=!!t.notes?.length
  if(obj.skipLyrics===true&&!t.lrc)t.skipLyrics=true
  else if(obj.autoWords&&obj.ticket&&!t.lrc)t.autoWords=true
+ if(t.fromNet&&Number.isSafeInteger(obj.catalogId)&&obj.catalogId>0)t.catalogId=obj.catalogId
+ if(a.privateLine&&!a.privateLine.owner&&(t.id||t.catalogId||t.bv||t.biliAudio||t.demo)){
+  if(index>=0)a.queue.splice(index,1)
+  privateRooms.pick(a,t);sync(a);return reply(true)
+ }
  if(index<0)a.queue.push(t)
  else{t.uid=obj.ticket;a.queue[index]=t}
  sync(a);reply(true)
@@ -416,6 +427,7 @@ io.on('connection',s=>{
  })
  s.on('control',(uid,op,data)=>{
  if(a?.mode!=='ktv')return
+ if(a.privateLine?.owner===false&&a.locked&&['play','pause','seek','reset','readyNext','next','end'].includes(op))return
  let t=a?.queue[0];if(!t||t.loading||t.uid!==uid||![a.people[0],t.by].includes(name))return
  const running=!!a.start
  if(op==='readyNext'){
@@ -492,7 +504,7 @@ io.on('connection',s=>{
  s.on('voice',(id,b,p,at,sent,ts,mix)=>{if(a?.mode==='ktv'&&validMix(mix)&&Number.isFinite(p)&&p>=0&&p<120&&a.start&&a.queue[0]?.uid===id&&(a.queue[0].by===name||a.choir?.includes(name))&&Buffer.isBuffer(b)&&b.length>0&&b.length<=4096)for(let who of a.people)if(who!==name&&!(Array.isArray(sent)&&sent.includes(who)))forwardVoice(members.get(a.code+who)?.s,'voice',id,b,Number(p)||0,Number.isFinite(at)?at:null,name,Number.isFinite(ts)?ts:null,mix)})
  s.on('chat',msg=>{if(a&&cut(msg))io.to(a.code).emit('chat',name,cut(msg,150))})
  s.on('disconnect',reason=>{if(!a||members.get(a.code+name)?.s!==s)return
- members.delete(a.code+name);let tag=a.code+':'+name
+ members.delete(a.code+name);privateRooms?.left(a);let tag=a.code+':'+name
  leaving.set(tag,setTimeout(()=>{leaving.delete(tag);a.mics=a.mics?.filter(m=>m[0]!==name);a.choir=a.choir?.filter(n=>n!==name);a.people=a.people.filter(n=>n!==name);if(a.owner===name&&a.people.length){a.owner=a.people[0];if(a.film?.size)a.available=false}
  if(a.mode==='ktv'&&a.queue[0]?.by===name&&!a.queue[0].loading)advance(a);a.queue=a.queue.filter(t=>t.by!==name);if(!a.people.length)a.empty=Date.now();sync(a)},reason==='server namespace disconnect'?0:a.mode==='ktv'&&a.start&&a.queue[0]?.by===name?90000:reason==='client namespace disconnect'?9000:65000))
  // Preserve the queue, but don't force unrelated listeners to go back to PCM.

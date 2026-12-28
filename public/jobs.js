@@ -98,7 +98,7 @@ async function prepareKtvSong(x,opts,fb,signal){
  }
  if(!file&&download&&keep){song.fromNet=true;file=new File([download],song.title+'.mp3',{type:download.type.split(';')[0]})}
  if(keep&&(file||song.bv))try{await saveSong(song,file,visual)}catch{statusCacheError(fb)}
- if(file){song.file=await uploadMedia(file,fb,signal);delete song.id;delete song.bv}
+ if(file){if(song.fromNet&&song.id)song.catalogId=song.id;song.file=await uploadMedia(file,fb,signal);delete song.id;delete song.bv}
  if(visual)song.mv=await uploadMedia(visual,fb,signal)
  if(download&&song.id)onlineMedia.set(String(song.id),download)
  if(file||download)window.rememberPracticeSource?.(song.biliAudio||song.bv?song:x,file||download)

@@ -1,7 +1,7 @@
 'use strict'
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto')
 const exec=require('node:util').promisify(require('node:child_process').execFile)
-const {start,allow}=require('./local.cjs'),{link}=require('./link.cjs')
+const {allow}=require('./local.cjs'),{link}=require('./link.cjs')
 const {publish}=require('./friends.cjs')
 const idOf=row=>row&&crypto.createHash('sha256').update(row.name+'\0'+row.salt).digest('hex')
 const fail=code=>{throw Object.assign(Error('Access unavailable'),{status:code})}
@@ -68,10 +68,10 @@ function install({app,user,db,remote,guard,read=unseal,request=cloud}){
     const s=reserve(valid);s.who=who
     try{
      const cfg=await read(true);mine(s)
-     const svc=await start(cfg,{verify:verifier(m.manager),autoQuit:false,parent:q.headers.origin})
+     const svc=app.locals.privateRooms.managed(q,cfg,verifier(m.manager),()=>stop(s))
      if(session!==s){svc.stop();fail(403)}
      s.service=svc;mine(s)
-     return r.json({url:svc.url})
+     return r.json({ok:true})
     }catch(e){stop(s);throw e}
    }
    if(!current.admin)fail(403)

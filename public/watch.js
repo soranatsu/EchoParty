@@ -64,11 +64,19 @@ $('pick').onchange=()=>{
  const url=URL.createObjectURL(file),probe=document.createElement('video')
  probe.preload='metadata';probe.muted=true;probe.playsInline=true
  probe.onerror=()=>{URL.revokeObjectURL(url);toast(L('无法解码，建议使用 H.264 + AAC 的 MP4 文件。','請用 H.264 MP4','MP4 をお試しください','Use a browser-compatible H.264/AAC MP4.'))}
- probe.onloadedmetadata=()=>{
+ probe.onloadedmetadata=async()=>{
  const duration=probe.duration;URL.revokeObjectURL(url)
  if(!probe.videoWidth||!Number.isFinite(duration)||duration<=0||duration>86400)return probe.onerror()
  const type=['video/mp4','video/webm','video/ogg','video/quicktime','video/x-matroska'].includes(file.type)?file.type:'video/mp4'
- sendFilm({kind:'file',size:file.size,title:file.name,type,duration},file)
+ let fingerprint
+ try{
+  const w=Math.min(file.size,131072),b=new Uint8Array(8+3*w)
+  new DataView(b.buffer).setBigUint64(0,BigInt(file.size))
+  for(const [i,p] of [0,Math.floor((file.size-w)/2),file.size-w].entries())b.set(new Uint8Array(await file.slice(p,p+w).arrayBuffer()),8+i*w)
+  fingerprint=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('')
+ }catch{}
+ if($('pick').files[0]!==file)return
+ sendFilm({kind:'file',size:file.size,title:file.name,type,duration,fingerprint},file)
  }
  probe.src=url
 }
@@ -86,7 +94,7 @@ function controls(op,v){
  if(!can()||!s.connected)return
  if(op==='play'&&!bridge&&playerOrigin($('biliPlayer'))===location.origin){
   pendingMovie=pendingMovie===a.film.uid?null:a.film.uid
-  toast(pendingMovie?L('缓存完成后播放','快取完成後播放','保存後に再生','Play when ready'):L('已取消自动播放','已取消自動播放','自動再生を解除','Autoplay cancelled'))
+  toast(pendingMovie?L('缓冲就绪后播放','快取完成後播放','保存後に再生','Play when ready'):L('已取消自动播放','已取消自動播放','自動再生を解除','Autoplay cancelled'))
   return
  }
  if(op==='seek'){
@@ -123,7 +131,7 @@ function loadFrame(){
  filmOptions.resetQuality();bridge=null;frameAt=performance.now();screenBox.classList.remove('managed')
  const url=new URL(biliPlayerURL())
  url.search=new URLSearchParams({bvid:film.bv,p:film.part||1,autoplay:+playing,muted:+movie.muted,danmaku:+biliFly,t:pos().toFixed(2)})
- const frame=document.createElement('iframe');frame.id='biliPlayer';restrictBiliFrame(frame);frame.allow='autoplay; fullscreen';frame.title=film.title;frame.src=url.href+biliDeviceOptions()
+ const frame=document.createElement('iframe');frame.id='biliPlayer';restrictBiliFrame(frame);frame.allow='autoplay; fullscreen';frame.title=film.title;frame.src=url.href+biliDeviceOptions()+(url.origin===location.origin?'&progressive=1':'')
  checkVideoStartup(frame)
  $('embed').replaceChildren(frame)
 }
@@ -237,6 +245,7 @@ function viewState(v){
  $('total').textContent=f?.duration?time(f.duration):'–:––'
  $('count').textContent=a.people.length
  $('list').innerHTML=a.people.map((name,i)=>'<div class="person '+(a.choir.includes(name)?'live':'')+'" title="'+esc(name)+'"><b style="background:hsl('+((332+i*53)%360)+' 44% 42%)">'+esc(name[0])+'</b><span>'+esc(name===me?L('我','我','自分','You'):name===a.owner?L('房主','房主','ホスト','Host'):name)+'</span></div>').join('')
+ if(a.privateLine)privatePeople(a.privateLine)
  renderLibrary()
  if(previous&&previous.locked!==a.locked)osd($('lock').title)
  allowView();icons()
