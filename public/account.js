@@ -16,7 +16,14 @@ function account(){
  let reg=L('注册','註冊','新規登録','Register')
  modal(login,'<p>'+esc(me||'')+'</p><input id="name" maxlength="18" placeholder="'+L('昵称','暱稱','名前','Name')+'"><input id="pass" type="password" placeholder="'+L('密码，至少 8 位','密碼，最少 8 位','パスワード 8 文字以上','Password · 8+ characters')+'"><div class="row"><button class="primary" id="signin">'+L("登录","登入","ログイン","Sign in")+'</button><button id="register">'+reg+'</button><button id="guest">'+guest+'</button></div><p>'+L('切换身份会离开当前麦位。本机保持登录 30 天。退出或切换账号后，原游客身份无法恢复。','轉身份會落咪。本機訪客身分保留 30 日。','切替時は順番を離れます。ローカルゲストは30日間有効です。','Switching leaves your queue slot. Local guest identity lasts 30 days.')+'</p>'+(me?'<button id="logout">'+L('退出登录','登出','ログアウト','Sign out')+'</button>':''))
  addBiliLogin(body)
- if((top.echoMac||top.chrome?.webview)&&!externalGuest)updateMenu(body)
+ if((top.echoMac||top.chrome?.webview)&&!externalGuest){
+  ownerPanel(body)
+  const web=document.createElement('button')
+  web.id='cloudAccount';web.textContent=L('网页账号','網頁帳號','ウェブアカウント','Web account')
+  web.onclick=()=>(top.echoMac||top.chrome.webview).postMessage('echoparty-profile')
+  body.insertBefore(web,body.querySelector('input'))
+  updateMenu(body)
+ }
  for(let mode of ['signin','register','guest'])$(mode).onclick=()=>auth(mode,$('name').value,$('pass').value)
  if(me)$('logout').onclick=async()=>{await accountPost('/logout',{});sessionStorage.out='1';top.location.replace($('ktv')?'/watch.html':'/index.html')}
 }
@@ -199,7 +206,7 @@ function updateMenu(panel){
  function render(){
   if(!box.isConnected){updates.views.delete(render);return}
   const left=Math.max(0,Math.ceil((updates.until-Date.now())/1000))
-  status.textContent=updates.message||'EchoParty · v1.2.8'
+  status.textContent=updates.message||'EchoParty · v1.2.9'
   check.textContent=left?L('稍后重试','稍後重試','再試行','Retry')+' · '+left+' s':L('检查更新','檢查更新','更新を確認','Check updates')
   check.disabled=updates.busy||left>0
   track.hidden=!updates.transfer;track.value=updates.progress||0
@@ -300,4 +307,113 @@ function updateMenu(panel){
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),120000)
   paint(L('校验通过，请保存文件，结束房间后再打开新版。','校驗通過，請儲存後再開啟新版。','検証済み。保存して終了後に開いてください。','Verified. Save and open after leaving the room.'))
  }
+}
+
+// Only installed desktop sessions with a local account can reach this route.
+async function hostCommand(action,extra={}){
+ const r=await fetch('/host-access',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra}),signal:AbortSignal.timeout(64000)})
+ if(!r.ok)throw r.status
+ return r.json()
+}
+function ownerPanel(panel){
+ if(externalGuest||!top.chrome?.webview||!me||me.includes('·'))return
+ const section=document.createElement('section');section.className='biliSession'
+ panel.prepend(section)
+ hostCommand('status').then(({admin,allowed})=>{
+  if(!allowed||!section.isConnected)return
+  section.innerHTML='<div class="row"><button id="hostOpen" class="primary">进入私服</button>'+(admin?'<button id="hostManage">授权管理</button>':'')+'</div><small>当前默认使用公网。私房同步播放操作，通话请使用微信。</small>'
+  if(admin)$('hostManage').onclick=manageHosts
+  $('hostOpen').onclick=()=>enterPrivate(section)
+ }).catch(()=>section.remove())
+}
+function hostMessage(e){
+ return ({400:'请检查输入。',403:'无权执行，请重新登录或联系管理员。',404:'未找到该用户名。',409:'房间正在使用，或申请已变化，请刷新。',410:'设备授权已到期。',429:'操作较多，请稍后再试。'})[e]||'连接失败，请稍后重试。'
+}
+async function enterPrivate(section){
+ const d=document
+ if(d.getElementById('privateHall'))return
+ const btn=section.querySelector('#hostOpen')
+ btn.disabled=true
+ try{
+  if(typeof playing!=='undefined'&&playing){section.querySelector('small').textContent='请先暂停大厅播放，再进入私服。';return}
+  const {url}=await hostCommand('open')
+  if(!/^http:\/\/127\.0\.0\.1:\d+\/#[a-f0-9]{64}$/.test(url))throw 403
+  if(!section.isConnected||!dialog.open){await hostCommand('stop');return}
+  const frame=d.createElement('iframe')
+  frame.title='私人同步房间';frame.id='privateHall'
+  frame.style.cssText='border:0;position:fixed;inset:0;width:100%;height:100%;z-index:2147483000;background:#100f19'
+  frame.allow='autoplay; fullscreen; clipboard-write'
+  frame.src=url
+  const original=d.body.style.overflow
+  const admin=!!section.querySelector('#hostManage')
+  if(admin)frame.onload=()=>frame.contentWindow.postMessage('manage-available',new URL(url).origin)
+  const back=async e=>{
+   if(admin&&e.origin===new URL(url).origin&&e.source===frame.contentWindow&&e.data==='manage-private'){manageHosts();return}
+   if(e.origin!==new URL(url).origin||e.source!==frame.contentWindow||e.data!=='close-private')return
+   window.removeEventListener('message',back)
+   frame.remove();d.body.style.overflow=original
+   await hostCommand('stop').catch(()=>{})
+  }
+  window.addEventListener('message',back)
+  dialog.close();d.body.style.overflow='hidden';d.body.append(frame)
+ }catch(e){section.querySelector('small').textContent=hostMessage(e)}finally{btn.disabled=false}
+}
+function manageHosts(){
+ modal('授权管理','<section id="grants"><style>#grants{display:grid;gap:12px}#grants .tools,#grants .member{display:flex;align-items:center;gap:8px;flex-wrap:wrap}#grants .member{padding:12px 0;border-top:1px solid #39354b}#grants .member>div,#grants input{flex:1;min-width:110px}#grants strong,#grants small{white-space:normal;overflow-wrap:anywhere;display:block}#grants small{font-size:13px;color:#bcb7d1;line-height:1.55;margin-top:4px}#grants button{font-size:14px;padding:9px 12px}#grants button[aria-pressed=true]{color:#81f4dd;background:#194043}#grants .on{color:#84f2df}#rightsList{max-height:43vh;overflow:auto}</style><div class="tools"><button id="webUsers">网页账号</button><button id="pcUsers">本机账号</button><button id="reloadUsers">刷新</button></div><form class="tools" id="findUser"><input id="who" placeholder="输入完整用户名" autocomplete="off" maxlength="48"><button type="submit">查询</button></form><small id="info" role="status"></small><div id="rightsList"></div><button hidden id="moreUsers">下一页</button><button id="toAccount">返回账号</button></section>')
+ const root=$('grants'),list=$('rightsList'),status=$('info'),more=$('moreUsers')
+ let source='web',serial=0,cursor=null,working=false
+ function add(parent,tag,label){
+  const el=document.createElement(tag);el.textContent=label;parent.append(el);return el
+ }
+ function row(u,pending=false,active=false){
+  const el=add(list,'div','');el.className='member'
+  const left=add(el,'div','')
+  add(left,'strong',u.name)
+  const role=active?'正在主持私房':pending?'申请开房 · '+new Date(u.until).toLocaleTimeString()+' 前有效':u.admin?'主管理员':u.allowed?'已授权':'仅公网'
+  const desc=add(left,'small',role+(pending||active?'':' · 注册时间 '+(u.created?new Date(u.created).toLocaleDateString():'未记录')))
+  if(u.allowed||pending||active)desc.className='on'
+  const act=(label,op)=>{
+   const b=add(el,'button',label)
+   b.onclick=async()=>{
+    if(working||!root.isConnected)return
+    if(['stop','revoke'].includes(op)&&!confirm(label+'「'+u.name+'」？正在主持的私房会断开。'))return
+    working=true;b.disabled=true;status.textContent=op==='approve'?'正在连接私服，请稍候…':'正在处理…'
+    try{
+     await hostCommand(op,{source,name:u.name,id:u.id,rid:u.rid})
+     if(root.isConnected)await load(null,'',label+'成功')
+    }catch(e){status.textContent=hostMessage(e)}
+    finally{working=false;b.disabled=false}
+   }
+  }
+  if(active)act('结束私房','stop')
+  else if(pending){act('同意开房','approve');act('拒绝','decline')}
+  else if(!u.admin)act(u.allowed?'撤销授权':'授权开房',u.allowed?'revoke':'grant')
+ }
+ async function load(page=null,name='',note=''){
+  const gen=++serial
+  $('webUsers').setAttribute('aria-pressed',source==='web');$('pcUsers').setAttribute('aria-pressed',source==='local')
+  list.replaceChildren();more.hidden=true;status.textContent='正在读取…'
+  try{
+   const result=await hostCommand(name?'find':'list',{source,name,cursor:page})
+   if(gen!==serial||!root.isConnected)return
+   status.textContent=(note?note+'。':'')+(source==='web'?'授权后可申请异地开房。旧账号可按用户名查询，或登录后显示。':'本机账号仅在此电脑开房，与网页同名账号独立。')
+   if(result.active)row({name:result.active},false,true)
+   for(const item of result.pending||[])row(item,true)
+   for(const item of name?[result]:result.rows)row(item)
+   if(!list.children.length)add(list,'small','暂无记录')
+   cursor=result.cursor;more.hidden=!cursor
+  }catch(e){if(gen===serial)status.textContent=hostMessage(e)}
+ }
+ for(const id of ['webUsers','pcUsers','reloadUsers'])$(id).onclick=()=>{
+  if(working)return
+  if(id!=='reloadUsers')source=id==='webUsers'?'web':'local'
+  $('who').value='';load()
+ }
+ $('findUser').onsubmit=e=>{e.preventDefault();if(!working)load(null,$('who').value.trim())}
+ more.onclick=()=>{if(!working)load(cursor)}
+ if(document.getElementById('privateHall')){
+  $('toAccount').textContent='返回私房'
+  $('toAccount').onclick=()=>dialog.close()
+ }else $('toAccount').onclick=account
+ load()
 }

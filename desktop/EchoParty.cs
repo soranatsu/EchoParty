@@ -150,12 +150,12 @@ class PartyWindow:Form {
  readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
  Form guest;
  WebView2 guestPage;
- async void OpenJoin(){
+ async void OpenJoin(bool accounts=false){
   if(guest!=null&&!guest.IsDisposed){
    if(guest.WindowState==FormWindowState.Minimized)guest.WindowState=FormWindowState.Normal;
    guest.Activate();return;
   }
-  var panel=guest=new Form{Text="EchoParty · 加入房间",Icon=Icon,BackColor=night,StartPosition=FormStartPosition.CenterParent,
+  var panel=guest=new Form{Text=accounts?"EchoParty · 网页账号":"EchoParty · 加入房间",Icon=Icon,BackColor=night,StartPosition=FormStartPosition.CenterParent,
    Size=new Size(Math.Min(1180,Width),Math.Min(820,Height)),MinimumSize=new Size(500,450)};
   if(Entry.Check){panel.ShowInTaskbar=false;panel.Opacity=0;}
   var view=guestPage=new WebView2{Dock=DockStyle.Fill,DefaultBackgroundColor=night};
@@ -174,7 +174,7 @@ class PartyWindow:Form {
    page.Settings.AreHostObjectsAllowed=false;
    page.NewWindowRequested+=(o,e)=>{e.Handled=true;};
    page.NavigationStarting+=(o,e)=>{if(!e.Uri.StartsWith(site,StringComparison.OrdinalIgnoreCase))e.Cancel=true;};
-   page.Navigate(site+"join");
+   page.Navigate(site+(accounts?"?account=1":"join"));
   }catch{
    if(!panel.IsDisposed){
     panel.Close();
@@ -333,6 +333,8 @@ class PartyWindow:Form {
    var start=new ProcessStartInfo(Path.Combine(Entry.Runtime,"node.exe"),"launch.js --desktop"){
     WorkingDirectory=Entry.Root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardInput=true,RedirectStandardError=true
    };
+   string guard=Guid.NewGuid().ToString("N")+Guid.NewGuid().ToString("N");
+   start.EnvironmentVariables["ECHO_HOST_GUARD"]=guard;
    string cacheKey=Guid.NewGuid().ToString("N");
    start.EnvironmentVariables["ECHO_VIDEO_KEY"]=cacheKey;
    start.EnvironmentVariables["ECHO_STAGE_EXE"]=Entry.Stage;
@@ -373,10 +375,16 @@ class PartyWindow:Form {
    var core=web.CoreWebView2;
    core.Settings.IsStatusBarEnabled=false;core.Settings.AreDevToolsEnabled=false;
    core.Settings.IsZoomControlEnabled=true;
+   core.AddWebResourceRequestedFilter(home+"host-access",CoreWebView2WebResourceContext.All);
+   core.WebResourceRequested+=(o,e)=>{
+    if(e.Request.Method=="POST"&&e.Request.Uri==home+"host-access"&&e.Request.Headers.GetHeader("Origin")==home.TrimEnd('/'))
+     e.Request.Headers.SetHeader("X-Echo-Host",guard);
+   };
    var bridge=File.ReadAllText(Path.Combine(Entry.Root,"desktop","frame-clock.js")).Replace("__HOST__",home.TrimEnd('/')).Replace("__VIDEO_KEY__",cacheKey);
    await core.AddScriptToExecuteOnDocumentCreatedAsync(bridge);
    core.WebMessageReceived+=(o,e)=>{
     if(!e.Source.StartsWith(home,StringComparison.OrdinalIgnoreCase))return;
+    if(e.WebMessageAsJson=="\"echoparty-profile\""){OpenJoin(true);return;}
     if(e.WebMessageAsJson=="\"echoparty-join\""){OpenJoin();return;}
     if(e.WebMessageAsJson=="\"echoparty-bili-login\"")OpenBiliAccount(env);
     if(e.WebMessageAsJson=="\"echoparty-bili-manage\"")OpenBiliAccount(env,true);

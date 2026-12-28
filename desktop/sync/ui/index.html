@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>EchoParty · 私人同步</title>
+  <link rel="icon" href="/logo.svg">
+  <link rel="stylesheet" href="/desk.css">
+  <script src="/icons.js" defer></script>
+  <script src="/sky.js" defer></script>
+  <script src="/desk.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="brand"><img src="/logo.svg" alt="" width="37" height="37">EchoParty</div>
+    <div class="tabs" aria-label="选择房间模式">
+      <button id="ktv" aria-pressed="true" disabled><i data-icon="AudioLines"></i>KTV</button>
+      <button id="watch" aria-pressed="false" disabled><i data-icon="Film"></i>观影厅</button>
+    </div>
+    <span class="spacer"></span>
+    <span class="seal"><i data-icon="ShieldCheck"></i> 私服同步</span><button id="manageRoom" hidden>授权管理</button><button id="returnMain">返回大厅</button>
+  </div>
+</header>
+<main>
+  <div class="title">
+    <div><h1 id="hallName">午夜 KTV</h1><span class="pill" id="line"><b></b><span id="status">等待开房</span></span></div>
+    <span class="rightnote"><i data-icon="MicOff"></i> 语音请用微信通话</span>
+  </div>
+  <div class="columns">
+    <section id="stage" aria-label="本机播放器">
+      <canvas id="sky" aria-hidden="true"></canvas>
+      <video id="media" playsinline preload="auto" disablepictureinpicture></video>
+      <div class="shade"></div>
+      <div id="view">
+        <div id="recovery" role="status" aria-live="polite" hidden></div>
+        <div class="trackHead">
+          <span id="typeBadge"><i data-icon="Disc3"></i><span id="fileKind">内置练习曲</span></span>
+          <button class="glass" id="expand" title="全屏" aria-label="全屏"><i data-icon="Maximize"></i></button>
+        </div>
+        <div id="song" class="art">
+          <div id="disc"><span><i data-icon="Music2"></i></span></div>
+          <div class="caption"><h2 id="name">霓虹之夜</h2><p id="artist">EchoParty Originals</p></div>
+        </div>
+        <div id="waiting" hidden>
+          <i data-icon="FolderOpen"></i>
+          <h2 id="waitTitle">选择本地视频</h2>
+          <p id="waitText">在每个窗口选择同一份视频，文件只在本机播放。</p>
+          <button id="match" class="light"><i data-icon="FolderOpen"></i>选择文件</button>
+        </div>
+        <div id="lyrics" hidden><div><span id="baseLyric"></span><span aria-hidden="true" id="highlight"></span></div><p id="nextLyric"></p></div>
+        <button id="unmute" class="light" hidden><i data-icon="Volume2"></i>点击允许播放</button>
+        <div class="controls">
+          <div class="progress"><time id="position">0:00</time><input aria-label="播放进度" id="seek" type="range" min="0" max="40000" step="10" value="0" disabled><time id="length">0:40</time></div>
+          <div class="row">
+            <button id="play" aria-label="播放" class="round accent" disabled><i data-icon="Play"></i></button>
+            <button id="restart" class="plain" title="回到开头" aria-label="回到开头" disabled><i data-icon="RotateCcw"></i></button>
+            <span id="roleStatus">开房后可同步播放</span>
+            <span class="spacer"></span>
+            <button id="mute" class="plain" aria-label="静音"><i data-icon="Volume2"></i></button>
+            <input type="range" aria-label="本机音量" id="vol" min="0" max="100" value="55">
+          </div>
+        </div>
+      </div>
+    </section>
+    <aside>
+      <div class="roomHead"><h2 id="roomTitle">我的私房</h2><div id="count"><i data-icon="UsersRound"></i><span>0 / 8</span></div></div>
+      <div class="roomCard">
+        <div class="cap" id="codeLabel">房间号</div>
+        <strong id="code" aria-label="未开房">— — — — — —</strong>
+        <div id="roomHint">等待本机控制器就绪…</div>
+      </div>
+      <label class="optin" id="optin" hidden><input id="autoShare" type="checkbox" checked>允许已授权账号凭六位号加入</label>
+      <button id="open" class="main accent" disabled><i data-icon="Power"></i><span>开启私房</span></button>
+      <div class="entry" id="enter" hidden>
+        <label for="pass">加入其他私房 · 专用邀请</label>
+        <input id="pass" maxlength="72" spellcheck="false" autocomplete="off" type="password" placeholder="粘贴 EP3- 开头的邀请">
+        <button id="accept" class="main"><i data-icon="UsersRound"></i>加入私房</button>
+      </div>
+      <div class="entry" id="hostTools" hidden>
+        <button id="shareCopy" class="main accent" hidden>复制房号</button>
+        <button id="switchShare" class="main">开启房号加入</button>
+        <button hidden id="invite" class="main"><i data-icon="UsersRound"></i>生成专用邀请</button>
+        <div id="pendingInvite" hidden>
+          <label for="generated">每人一份 · 10 分钟内有效</label>
+          <input type="password" id="generated" autocomplete="off" readonly>
+          <button id="copy" class="main">复制邀请</button>
+        </div>
+        <div class="utilities">
+          <button id="guest" style="display:none">本机测试</button>
+          <button hidden id="cancel">撤销待用邀请</button>
+        </div>
+      </div>
+      <button id="lock" aria-pressed="false" disabled><i data-icon="LockKeyhole"></i><span>房主控制</span><b></b></button>
+      <div class="divider"></div>
+      <h3>私服线路</h3>
+      <dl>
+        <div><dt><i data-icon="Activity"></i>指令往返</dt><dd id="ping">未连接</dd></div>
+        <div title="最近最多 9 次指令往返延迟的中位绝对偏差"><dt><i data-icon="AudioLines"></i>往返波动</dt><dd id="jitter">—</dd></div>
+        <div><dt><i data-icon="Cloud"></i>私服月预算</dt><dd>3 GB</dd></div>
+      </dl>
+      <div class="small" id="quotaHint"><div id="balance" hidden><div class="sum"><span id="used"></span><span id="left"></span></div><progress id="meter" aria-label="已用月出站额度" max="2850000000" value="0"></progress><div id="observed"></div></div>2.85 GB 时暂停出站，每月 1 日北京时间 08:00 重置。</div>
+      <button class="leave" id="leave" hidden><i data-icon="LogOut"></i><span>结束房间</span></button>
+    </aside>
+    <div class="sources">
+      <div class="sourceHead"><i data-icon="HardDrive"></i><div><h3>本机媒体</h3><div id="localHint">只传进度和控制信息，音视频留在本机。</div></div></div>
+      <div class="row">
+        <button id="demo" disabled><i data-icon="Disc3"></i>练习曲</button>
+        <button id="words" disabled><i data-icon="Subtitles"></i>导入歌词</button>
+        <button id="pick" disabled><i data-icon="FolderOpen"></i><span>选择音视频</span></button>
+      </div>
+      <div id="shelf" hidden>
+        <span id="inventory"></span>
+        <select id="list" aria-label="本机列表"></select>
+        <button id="resetList" type="button" title="仅清空本机列表，保留当前播放的文件">清空列表</button>
+      </div>
+      <input type="file" id="files" multiple hidden accept=".lrc,audio/*,video/*,.m4a,.mp4,.webm,.wav,.mp3,.ogg,.flac,.mkv,.mov">
+      <input type="file" id="lyricFile" hidden accept=".lrc,text/plain">
+    </div>
+  </div>
+  <div id="message" role="status" aria-live="polite"></div>
+</main>
+</body></html>

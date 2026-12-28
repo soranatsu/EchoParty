@@ -11,6 +11,14 @@ window.redrawProfile=()=>{
  if(root)renderProfile(root)
 }
 if(window===top){
+ if(new URL(performance.getEntriesByType('navigation')[0]?.name||location.href).searchParams.get('account')==='1'){
+  let ticks=0
+  const timer=setInterval(()=>{
+   const btn=document.getElementById('account')
+   if(btn?.onclick&&webRoom.api.connected&&btn.getAttribute('aria-label')){clearInterval(timer);btn.click()}
+   if(++ticks>160)clearInterval(timer)
+  },150)
+ }
  let epoch=0
  window.setEchoUser=(user,notify=true)=>{
   epoch++;window.echoUser=user
@@ -58,6 +66,7 @@ function renderProfile(root,op='login'){
    try{await identityRequest('logout');top.setEchoUser(null)}catch(e){failure(e)}
   })
   action(erase,()=>renderProfile(root,'remove'))
+  showPrivateAccess(root,tabs,status,user).catch(()=>{})
   form.remove();return
  }
  if(remove){
@@ -97,4 +106,49 @@ function renderProfile(root,op='login'){
    if(remove)localStorage.removeItem('webScores:'+user.id)
   }catch(e){failure(e)}finally{root.querySelectorAll('button').forEach(b=>b.disabled=false)}
  }
+}
+async function showPrivateAccess(root,tabs,status,user){
+ let timer
+ const account=user.id
+ const active=()=>root.isConnected&&tabs.isConnected&&top.echoUser?.id===account
+ const bar=document.createElement('div')
+ bar.className='epTabs'
+ const add=(name,fn)=>{
+  const b=document.createElement('button');b.type='button';b.textContent=name
+  b.onclick=async()=>{b.disabled=true;try{await fn()}catch{if(active())status.textContent='连接失败，请稍后再试。'}finally{b.disabled=false}}
+  bar.append(b)
+ }
+ let refreshing=false
+ async function refresh(op='access'){
+  if(refreshing||!active())return
+  clearTimeout(timer)
+  refreshing=true
+  try{
+   const state=await identityRequest(op)
+   if(!active())return
+   bar.replaceChildren()
+   if(!state?.allowed){
+    if(bar.isConnected){bar.remove();status.textContent='当前账号使用公网。'}
+    return
+   }
+   root.insertBefore(bar,status)
+   if(state.room&&/^[a-f0-9]{48}$/.test(state.room.door)&&/^[a-f0-9]{64}$/.test(state.room.claim)){
+    status.textContent='开房已获准，请在 '+new Date(state.room.until).toLocaleTimeString()+' 前进入。'
+    add('进入私房',async()=>{
+     const fresh=await identityRequest('access')
+     if(!active())return
+     if(!fresh?.room||fresh.room.rid!==state.room.rid)return refresh()
+     top.location.assign('/enter/'+state.room.door+'#'+state.room.claim)
+    })
+   }else if(state.pending){
+    status.textContent='已申请开私房，等待管理员确认。申请保留至 '+new Date(state.pending).toLocaleTimeString()+'。'
+    add('查看进度',()=>refresh());add('取消申请',()=>refresh('cancel'))
+    clearTimeout(timer);timer=setTimeout(()=>{if(active()&&bar.isConnected&&bar.querySelector('button')?.textContent==='查看进度'&&root.closest('dialog')?.open)refresh().catch(()=>{})},11000)
+   }else{
+    status.textContent='已获私服权限。平时使用公网，需要时可申请开私房。'
+    add('申请开私房',()=>refresh('request'))
+   }
+  }finally{refreshing=false}
+ }
+ await refresh()
 }

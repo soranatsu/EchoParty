@@ -51,6 +51,9 @@ app.use('/model',express.static('node_modules/@spotify/basic-pitch/model'))
 app.get('/stretch.js',(q,r)=>r.sendFile(__dirname+'/node_modules/signalsmith-stretch/SignalsmithStretch.js'))
 app.get('/icons.js',(q,r)=>r.sendFile(__dirname+'/node_modules/lucide/dist/umd/lucide.min.js'))
 const limit=require('express-rate-limit').rateLimit
+const hostRights=process.platform==='win32'&&process.env.ECHO_HOST_GUARD?
+ require('./desktop/sync/access.cjs').install({app,user,db,remote,guard:process.env.ECHO_HOST_GUARD}):null
+delete process.env.ECHO_HOST_GUARD
 app.post('/auth',limit({windowMs:60000,limit:30}),async(q,r)=>{
  let {name,pass,mode}=q.body||{};name=cut(name,18)
  if(remote.external(q)&&mode!=='guest')return r.sendStatus(403)
@@ -58,7 +61,7 @@ app.post('/auth',limit({windowMs:60000,limit:30}),async(q,r)=>{
  else{
  if(!/^[\p{L}\p{N}_ -]{1,18}$/u.test(name)||typeof pass!=='string'||pass.length<8||pass.length>128)return r.sendStatus(400)
  let row=db.prepare('SELECT * FROM users WHERE name=?').get(name),salt=row?.salt||key(),hash=(await require('util').promisify(crypto.scrypt)(pass,salt,64)).toString('hex')
- if(mode==='register'){if(!db.prepare('INSERT OR IGNORE INTO users VALUES(?,?,?)').run(name,salt,hash).changes)return r.sendStatus(409)}
+ if(mode==='register'){if(!db.prepare('INSERT OR IGNORE INTO users VALUES(?,?,?)').run(name,salt,hash).changes)return r.sendStatus(409);hostRights?.registered(name)}
  else if(row?.hash!==hash)return r.sendStatus(401)
  }
  let id=key(),remember=remote.local(q),maxAge=remember?2592000000:604800000
@@ -70,10 +73,11 @@ app.post('/auth',limit({windowMs:60000,limit:30}),async(q,r)=>{
   if(previous){sessions.delete(previous);db.prepare('DELETE FROM local_guests WHERE token=?').run(digest(previous))}
   db.prepare('INSERT INTO local_guests VALUES(?,?,?)').run(digest(id),name,expires)
  }
+ hostRights?.changed()
  sessions.set(id,{user:name,expires})
  r.cookie(cookieName,id,{httpOnly:true,sameSite:'lax',maxAge,secure:remote.external(q)&&(!process.env.TESTING||!!process.env.LIVE_CHECK)||q.secure||q.headers['x-forwarded-proto']==='https'}).json({name})
 })
-app.post('/logout',(q,r)=>{let id=q.headers.cookie?.match(sessionCookie)?.[1];if(id){sessions.delete(id);db.prepare('DELETE FROM local_guests WHERE token=?').run(digest(id))}r.clearCookie(cookieName).end()})
+app.post('/logout',(q,r)=>{let id=q.headers.cookie?.match(sessionCookie)?.[1];if(id){sessions.delete(id);db.prepare('DELETE FROM local_guests WHERE token=?').run(digest(id))}hostRights?.changed();r.clearCookie(cookieName).end()})
 app.get('/.well-known/echoparty',(q,r)=>remote.local(q)?r.json({app:'EchoParty',api:11,http:port,tls,bind:bindAddress}):r.sendStatus(404))
 app.get('/me',(q,r,next)=>{
  let id=q.headers.cookie?.match(sessionCookie)?.[1]
